@@ -84,7 +84,7 @@ inline metadata. Every command prints one JSON object to stdout.
 | `measure.py` | `compare` (face tiers 1 and 4), `diff` (LPIPS heatmap), `calibrate` (face). |
 | `silhouette.py` | `matte`, `landmarks`, `compare` (IoU, boundary, proportions), `calibrate` (shape fail lines). |
 | `color.py` | Per-region colour difference (report-only). |
-| `tripo.py` | Generate a mesh through the Tripo API (image or multiview input) with its provenance; key from `TRIPO_API_KEY`. Spends credits. |
+| `tripo.py` | Drive the Tripo API with provenance beside every result: generate a mesh (image or multiview input), edit images (image-to-image, image-to-multiview, edit-multiview), and run mesh operations (texture, segment, complete, import); `--ledger` logs credits per call. Key from `TRIPO_API_KEY`. Spends credits. |
 
 Shots, views, the pose caveat and Blender setup:
 [references/rendering.md](references/rendering.md). Evidence layout and JSON
