@@ -24,6 +24,17 @@ All notable changes to this repository are documented here. Versions follow
   their URLs expire, and records provenance (input hashes, parameters, seeds,
   credits); `gate.py run --front-axis` covers its X-forward exports.
 
+- `character-measurement`: `fit.py` deforms one region of a textured GLB
+  toward the reference art by differentiable rendering, through the gate's own
+  cameras. It uses DRTK (MIT, built into the script's environment on first use)
+  by default, with nvdiffrast as a research-only comparison. Large Steps keeps
+  the vertices outside the region fixed in the solve. The losses are
+  silhouette, mesh-anchored keypoints and optional DAViD normals, balanced per
+  term, with a fold guard. Topology, UVs, indices and textures stay
+  byte-identical, and a byte audit proves it. One view is held out, and the
+  log hands the gate its regression command. `references/fitting.md` covers
+  use, licences and measured limits.
+
 - `--rea` and a dashboard row for [REA](https://github.com/morluto/rea), an
   external tool. It runs REA's own setup (`npx -y rea-agents@6.4.0 setup`),
   which registers REA's MCP server and installs its `reverse-engineer-anything`

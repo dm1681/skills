@@ -46,7 +46,10 @@ what the gates judge; the reference art is what they are judged against.
    `FAIL` or `LOOKALIKE`, not `PENDING_MANUAL`.
 5. **Act on the verdict** using `summary.json` -> `next`, which applies the
    escalation rules mechanically. To improve the asset, dispatch specialists per
-   [references/specialists.md](references/specialists.md).
+   [references/specialists.md](references/specialists.md). To move one region
+   of the mesh toward the references (a `LOOKALIKE` face, a silhouette short of
+   tolerance) without remeshing, use `scripts/fit.py` per
+   [references/fitting.md](references/fitting.md), then gate its output.
 6. **Report** the verdict, the stage folder, the face tier of each face score, and
    which gates stayed `REPORT` and why.
 
@@ -85,6 +88,7 @@ inline metadata. Every command prints one JSON object to stdout.
 | `silhouette.py` | `matte`, `landmarks`, `compare` (IoU, boundary, proportions), `calibrate` (shape fail lines). |
 | `color.py` | Per-region colour difference (report-only). |
 | `tripo.py` | Generate a mesh through the Tripo API (image or multiview input) with its provenance; key from `TRIPO_API_KEY`. Spends credits. |
+| `fit.py` | `run`, `region`, `selftest`, `setup`, `convert`: deform a region of a GLB toward the references by differentiable rendering (DRTK, MIT), through the gate's cameras. Topology, UVs and textures stay byte-identical. |
 
 Shots, views, the pose caveat and Blender setup:
 [references/rendering.md](references/rendering.md). Evidence layout and JSON
