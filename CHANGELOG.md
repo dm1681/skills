@@ -23,6 +23,16 @@ All notable changes to this repository are documented here. Versions follow
   through the Tripo API (V3, image or multiview input), downloads them before
   their URLs expire, and records provenance (input hashes, parameters, seeds,
   credits); `gate.py run --front-axis` covers its X-forward exports.
+  A shape-edit harness cuts the agent's inner loop from minutes to seconds:
+  - `check.py`: render-free, differential pass lines.
+  - `blender_server.py`: a resident Blender with gate-camera renders and
+    visibility queries.
+  - `face_screen.py`: a footprint test plus a paired tier-1 score. It matched
+    the full gate on a real pair: 0.1241 vs 0.1242.
+  - `sweep.py`: one parameterised edit, many variants, one contact sheet.
+  The gate also reuses the previous stage's head framing, so a face edit no
+  longer moves the head cameras, and full-body back renders no longer
+  overwrite the front camera's sidecar.
 
 - `--rea` and a dashboard row for [REA](https://github.com/morluto/rea), an
   external tool. It runs REA's own setup (`npx -y rea-agents@6.4.0 setup`),

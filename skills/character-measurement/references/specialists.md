@@ -38,6 +38,13 @@ fails, and re-gates after each one.
 | **scene** | placement, scale and camera framing in the app | in-app captures | capture `diff`; user review |
 | **verifier** | nothing: read-only | all evidence of a claimed `PASS` | tries to refute the pass |
 
+Shape, face, repair and hair specialists work through `scripts/sweep.py`
+([sweeps.md](sweeps.md)). Each turn they write one parameterised `edit.py` and
+sweep it over a dozen variants. They read the contact sheet and `report.json`,
+then refine the idea or its parameter ranges. The render-free checks, region
+crops and face screen replace most of the full gate runs a specialist would
+otherwise wait for. The gate still judges the finished pass.
+
 Regeneration (shape, and the face tournament's regenerate candidate) can run
 headless through `scripts/tripo.py`: image-to-model from the full-body reference,
 or multiview-to-model when front plus side or back views exist. It writes the
