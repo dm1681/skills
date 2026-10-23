@@ -1283,7 +1283,8 @@ def run_fill(B, patch_path, out_path, params=None, target_path=None, evidence=No
 
 
 STITCH_DEFAULTS = {"gap_mm": 8.0, "reach_mm": 25.0, "density": 1.0, "improve_rounds": 3,
-                   "tex_scale": 1.0, "pad_px": 8, "normal_feather_mm": 3.0, "pair_max_mm": 60.0}
+                   "tex_scale": 1.0, "pad_px": 8, "normal_feather_mm": 3.0, "pair_max_mm": 60.0,
+                   "protect": None}
 
 
 def copy_material(src, mat_idx, dst):
@@ -1414,6 +1415,23 @@ def run_stitch(B, part_path, seams_path, out_path, params=None, front_axis="-Y",
     d, _ = cKDTree(Vp[pv]).query(cen[cand])
     del_mask = np.zeros(len(B.F), bool)
     del_mask[cand[d <= prm["reach_mm"] / 1000]] = True
+    pro = prm.get("protect")
+    if pro:
+        # faces the part must not replace, e.g. hair lying on the body it covers:
+        # {"luma_max": L} and/or {"colors": ["#rrggbb"], "tol": 40}
+        col = B.face_colors()
+        keep_safe = np.zeros(len(B.F), bool)
+        if "luma_max" in pro:
+            keep_safe |= col.mean(1) <= pro["luma_max"]
+        for c_ in pro.get("colors", []):
+            keep_safe |= np.linalg.norm(col - _hex(c_), axis=1) <= pro.get("tol", 40)
+        del_mask &= ~keep_safe
+        # the protected faces may split the region: keep its largest piece
+        fz = np.flatnonzero(del_mask)
+        if len(fz):
+            comp_d = face_components(B, fz)
+            del_mask[:] = False
+            del_mask[fz[comp_d == np.argmax(np.bincount(comp_d))]] = True
     del_mask = smooth_rim(B.Fw, del_mask)
     del_mask, loops_s, probs_s = _rim_fix(B.Fw, del_mask)
     if probs_s:

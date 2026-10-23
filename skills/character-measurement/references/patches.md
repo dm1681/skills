@@ -165,7 +165,10 @@ generation.
    - It cuts the part exactly along the planes, half the gap (`gap_mm`, default
      8) inside them.
    - It deletes the character's faces within `reach_mm` of the part, out to half
-     the gap past the planes. It then removes the staircase teeth from that rim.
+     the gap past the planes. It never deletes faces matched by `protect`
+     (`{"luma_max": L}` and/or `{"colors": [...], "tol": 40}`), such as hair lying
+     on the body the part covers. It then removes the staircase teeth from that
+     rim.
    - It pairs each character rim with the part rim it meets and bridges them with
      a band. The band is zipped by turn around the loop, refined, faired with
      both sides' one-rings, and cleaned (no chords along a rim).
