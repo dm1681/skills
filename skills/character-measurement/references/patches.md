@@ -85,7 +85,16 @@ rim on clean surface. The parameters were `{"mode": "disk", "target_mode": "file
 - face screen: `SAME`;
 - the contract passes.
 
-Without the `luma` stop, the flood leaks into the hair lock.
+Without the `luma` stop, the flood leaks into the hair lock. Two more rings
+(`grow` 4) brought the remaining visible back faces near zero. The full gate
+still failed `regression` for both variants. Face tier 1 passed. Tier-4
+likeness drifted past the two runs' noise:
+- DreamSim got worse by 0.002-0.007 in every head view;
+- identity cosine fell 0.019-0.031 in one quarter view.
+
+The shards sat beside the eyes, and the skin they covered lies in the hair
+lock's shadow. Removing a defect next to the face can cost measured likeness
+even when the geometry is right: take that trade to the user.
 
 **Smooth skin** (chart fill): `chart_box` around the area, then `height`
 (rel `target`, ±5 mm), then `fix_pinches`. On real skin this gave a minimum
