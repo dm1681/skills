@@ -200,6 +200,11 @@ def check(base, cand, front_axis="-Y", region=None, patch=None, target=None, rul
         kc = face_keys(gc, Vc, gc.F)
         survived = np.isin(kb, kc)
         new_faces = np.flatnonzero(~np.isin(kc, kb))
+        judge = P.get("judge_last_prims")
+        if judge:
+            # a stitch: judge only the seam (the last primitives), absolutely
+            f_lo = gc.prims[-int(judge)]["f0"]
+            new_faces = new_faces[new_faces >= f_lo]
         C["outside_unchanged"] = {
             "base_faces_outside_patch": int(len(keep)), "missing_or_changed": int((~survived).sum()),
             "verdict": "PASS" if survived.all() else "FAIL"}
@@ -215,6 +220,8 @@ def check(base, cand, front_axis="-Y", region=None, patch=None, target=None, rul
         nwb, nwc = int(gw_b.max()) + 1, int(gw_c.max()) + 1
         faces = mk.grow_faces(Fw_c, new_faces, 1, nwc) if len(new_faces) else new_faces
         faces_b = mk.grow_faces(Fw_b, del_faces, 1, nwb) if len(del_faces) else del_faces
+        if judge:
+            faces_b = np.zeros(0, np.int64)
         Vb_w, Vc_w = np.zeros((nwb, 3)), np.zeros((nwc, 3))
         Vb_w[gw_b], Vc_w[gw_c] = Vb, Vc
         F_b, F_c = Fw_b, Fw_c

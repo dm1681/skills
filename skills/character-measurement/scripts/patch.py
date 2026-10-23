@@ -830,6 +830,43 @@ def _smooth_on_mesh(w, T, iters):
     return w
 
 
+def blend_rim_normals(X, T, nfix, n_rim, feather):
+    """Vertex normals for a fill whose first nfix vertices carry fixed normals
+    n_rim (the kept side's): geometric normals inside, plus the rim's correction
+    diffused inward by a screened Laplace solve, gone after ~feather metres."""
+    from scipy.sparse import diags
+    from scipy.sparse.linalg import spsolve
+    nP = len(X)
+    Ng = np.zeros((nP, 3))
+    c3 = np.cross(X[T[:, 1]] - X[T[:, 0]], X[T[:, 2]] - X[T[:, 0]])
+    for k in range(3):
+        np.add.at(Ng, T[:, k], c3)
+    Ng /= np.maximum(np.linalg.norm(Ng, axis=1, keepdims=True), 1e-30)
+    N = Ng.copy()
+    N[:nfix] = n_rim
+    if nP > nfix:
+        Lc, Mc = pk.cotan_laplacian(X, T)
+        A = (Lc + diags(Mc / feather ** 2)).tocsr()
+        unk = np.arange(nfix, nP)
+        delta = np.zeros((nP, 3))
+        delta[:nfix] = n_rim - Ng[:nfix]
+        rhs = -(A[unk][:, :nfix] @ delta[:nfix])
+        delta[unk] = spsolve(A[unk][:, unk].tocsc(), rhs).reshape(len(unk), 3)
+        Nn = Ng[nfix:] + delta[nfix:]
+        N[nfix:] = Nn / np.maximum(np.linalg.norm(Nn, axis=1, keepdims=True), 1e-30)
+    return N
+
+
+def _srgb_to_lin(c):
+    c = np.asarray(c, float) / 255.0
+    return np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
+
+
+def _lin_to_srgb(v):
+    v = np.clip(v, 0, 1)
+    return 255.0 * np.where(v <= 0.0031308, v * 12.92, 1.055 * v ** (1 / 2.4) - 0.055)
+
+
 def fair_and_improve(X, T, nfix, cons, ringT, outerX, rounds, target_fn=None, blend=None, rim_id=None):
     """Fair the free vertices (index >= nfix) of a fill (X, T) together with the kept
     one-ring (ringT indexes [X; outerX]), then clean the triangles (collapses, flips,
@@ -1284,13 +1321,16 @@ def run_fill(B, patch_path, out_path, params=None, target_path=None, evidence=No
 
 STITCH_DEFAULTS = {"gap_mm": 8.0, "reach_mm": 25.0, "density": 1.0, "improve_rounds": 3,
                    "tex_scale": 1.0, "pad_px": 8, "normal_feather_mm": 3.0, "pair_max_mm": 60.0,
-                   "protect": None}
+                   "protect": None, "region": "component", "cover_min": 0.5,
+                   "color_match": True, "gain_clip": [0.6, 1.6]}
 
 
-def copy_material(src, mat_idx, dst):
+def copy_material(src, mat_idx, dst, image_override=None):
     """Copy a material with its textures, samplers and images from GLB src into
-    GLB dst; returns the new material index in dst."""
+    GLB dst; returns the new material index in dst. image_override maps a source
+    image index to replacement (bytes, mime)."""
     js_s, js_d = src.js, dst.js
+    image_override = image_override or {}
     mat = json.loads(json.dumps(js_s["materials"][mat_idx]))
     tex_map = {}
 
@@ -1301,8 +1341,9 @@ def copy_material(src, mat_idx, dst):
             nt = {}
             if "source" in t:
                 im = js_s["images"][t["source"]]
-                nt["source"] = dst.add_image(src.image_bytes(t["source"]), im.get("mimeType", "image/png"),
-                                             im.get("name"))
+                data, mime = image_override.get(t["source"], (src.image_bytes(t["source"]),
+                                                              im.get("mimeType", "image/png")))
+                nt["source"] = dst.add_image(data, mime, im.get("name"))
             if "sampler" in t:
                 js_d.setdefault("samplers", []).append(json.loads(json.dumps(js_s["samplers"][t["sampler"]])))
                 nt["sampler"] = len(js_d["samplers"]) - 1
@@ -1372,11 +1413,25 @@ def run_stitch(B, part_path, seams_path, out_path, params=None, front_axis="-Y",
     t0 = time.time()
     prm = {**STITCH_DEFAULTS, **(params or {})}
     seams = json.loads(Path(seams_path).read_text())
-    planes = [(np.asarray(p["point"], float), np.asarray(p["normal"], float) / np.linalg.norm(p["normal"]))
-              for p in seams["planes"]]
+    planes = []
+    for p in seams["planes"]:
+        nv = np.asarray(p["normal"], float)
+        planes.append((np.asarray(p["point"], float), nv / np.linalg.norm(nv)) +
+                      ((float(p["radius"]),) if p.get("radius") else ()))
 
     def side(Xq):
-        return np.min([(Xq - p) @ nrm for p, nrm in planes], axis=0)
+        # signed distance to the part's side of every plane; a plane with a radius
+        # only counts within that distance of its axis
+        out = np.full(len(Xq), np.inf)
+        for pl in planes:
+            p, nrm = pl[0], pl[1]
+            d = (Xq - p) @ nrm
+            if len(pl) > 2:
+                rel = Xq - p
+                r = np.linalg.norm(rel - np.outer(rel @ nrm, nrm), axis=1)
+                d = np.where(r <= pl[2], d, np.inf)
+            out = np.minimum(out, d)
+        return out
     gap = prm["gap_mm"] / 1000
     # ---- the part: keep its side of every plane, by a half gap
     G = mk.GLB(str(part_path))
@@ -1414,7 +1469,19 @@ def run_stitch(B, part_path, seams_path, out_path, params=None, front_axis="-Y",
     pv = np.unique(G.F[keep_p])
     d, _ = cKDTree(Vp[pv]).query(cen[cand])
     del_mask = np.zeros(len(B.F), bool)
-    del_mask[cand[d <= prm["reach_mm"] / 1000]] = True
+    near = cand[d <= prm["reach_mm"] / 1000]
+    if prm["region"] == "component":
+        # the scaffold's pieces on the part's side of the planes that the part mostly
+        # covers go whole (fingers posed differently, a cuff the part lacks), pieces it
+        # barely touches (hair hanging past) stay
+        comp_c = face_components(B, cand)
+        is_near = np.isin(cand, near)
+        cover = np.bincount(comp_c, weights=is_near) / np.bincount(comp_c)
+        whole = cover[comp_c] >= prm["cover_min"]
+        del_mask[cand[whole]] = True
+        del_mask[near] = True
+    else:
+        del_mask[near] = True
     pro = prm.get("protect")
     if pro:
         # faces the part must not replace, e.g. hair lying on the body it covers:
@@ -1425,6 +1492,17 @@ def run_stitch(B, part_path, seams_path, out_path, params=None, front_axis="-Y",
             keep_safe |= col.mean(1) <= pro["luma_max"]
         for c_ in pro.get("colors", []):
             keep_safe |= np.linalg.norm(col - _hex(c_), axis=1) <= pro.get("tol", 40)
+        if "above_part_mm" in pro:
+            # lying well above the part's surface (along its outward normal): hair or
+            # cloth over the body the part replaces, not the body itself
+            import open3d as o3d
+            kp = np.flatnonzero(keep_p)
+            scn_k = _make_scene(Vp, G.F[kp])
+            ans_k = scn_k.compute_closest_points(o3d.core.Tensor(cen.astype(np.float32)))
+            fk = kp[ans_k["primitive_ids"].numpy().astype(np.int64)]
+            fnk, _ = mk.face_normals(Vp, G.F[fk])
+            sd = ((cen - ans_k["points"].numpy()) * fnk).sum(1)
+            keep_safe |= sd * 1000 > pro["above_part_mm"]
         del_mask &= ~keep_safe
         # the protected faces may split the region: keep its largest piece
         fz = np.flatnonzero(del_mask)
@@ -1448,20 +1526,20 @@ def run_stitch(B, part_path, seams_path, out_path, params=None, front_axis="-Y",
     VpW[grp_p] = Vp
     cs = [B.Vw[np.asarray(l)].mean(0) for l in loops_s]
     cp = [VpW[np.asarray(l)].mean(0) for l in loops_p]
-    pairs, used = [], set()
+    pairs, used, caps = [], set(), []
     for i, c in enumerate(cs):
         dist = [np.linalg.norm(c - q) if j not in used else np.inf for j, q in enumerate(cp)]
         j = int(np.argmin(dist)) if dist else -1
         if j < 0 or dist[j] > prm["pair_max_mm"] / 1000:
-            raise PatchError(json.dumps({"error": "a scaffold rim has no part rim to meet",
-                                         "scaffold_loop": i, "centroid": np.round(c, 4).tolist(),
-                                         "nearest_mm": None if j < 0 else round(float(dist[j] * 1000), 1)}))
+            caps.append(("s", i))              # e.g. a hair strand cut at the plane
+            continue
         used.add(j)
         pairs.append((i, j))
-    if len(used) != len(loops_p):
-        left = [j for j in range(len(loops_p)) if j not in used]
-        raise PatchError(json.dumps({"error": "part rims with no scaffold rim", "part_loops": left,
-                                     "centroids": [np.round(cp[j], 4).tolist() for j in left]}))
+    caps += [("p", j) for j in range(len(loops_p)) if j not in used]
+    if not pairs:
+        raise PatchError(json.dumps({"error": "no scaffold rim meets a part rim: check the planes",
+                                     "scaffold_rims": [np.round(c, 4).tolist() for c in cs],
+                                     "part_rims": [np.round(c, 4).tolist() for c in cp]}))
     t_cut = time.time() - t0
     # ---- bands
     t1 = time.time()
@@ -1497,6 +1575,33 @@ def run_stitch(B, part_path, seams_path, out_path, params=None, front_axis="-Y",
         band_X.append(Xb)
         band_T.append(Tb)
         band_meta.append({"scaffold_loop": i, "part_loop": j, "na": n, "nb": m, "la": la, "lb": lb})
+    for tag, li in caps:
+        lp = np.asarray(loops_s[li] if tag == "s" else loops_p[li])
+        Vx, Fw_x = (B.Vw, B.Fw) if tag == "s" else (VpW, Fw_p)
+        Xc, Tc = pk.fill_loop(Vx[lp])
+        n = len(lp)
+        rf = (np.flatnonzero(~del_mask & np.isin(B.Fw, lp).any(1)) if tag == "s"
+              else np.flatnonzero(keep_p & np.isin(Fw_p, lp).any(1)))
+        pos = {int(w): k for k, w in enumerate(lp)}
+        outer = []
+        ringT = []
+        for f in rf:
+            tri = []
+            for w in Fw_x[f]:
+                if int(w) not in pos:
+                    pos[int(w)] = len(Xc) + len(outer)
+                    outer.append(Vx[int(w)])
+                tri.append(pos[int(w)])
+            ringT.append(tri)
+        ringT = np.array(ringT, np.int64) if ringT else np.zeros((0, 3), np.int64)
+        cons = {(min(k, (k + 1) % n), max(k, (k + 1) % n)) for k in range(n)}
+        Xc, Tc, _ = fair_and_improve(Xc, Tc, n, cons, ringT, np.asarray(outer).reshape(-1, 3),
+                                     prm["improve_rounds"])
+        band_X.append(Xc)
+        band_T.append(Tc)
+        band_meta.append({"cap": tag, "na": n if tag == "s" else 0, "nb": n if tag == "p" else 0,
+                          "la": lp if tag == "s" else np.zeros(0, np.int64),
+                          "lb": lp if tag == "p" else np.zeros(0, np.int64)})
     t_band = time.time() - t1
     # ---- write
     t1 = time.time()
@@ -1526,7 +1631,48 @@ def run_stitch(B, part_path, seams_path, out_path, params=None, front_axis="-Y",
         np.add.at(pn, Fp[:, k], cpn)
     pn /= np.maximum(np.linalg.norm(pn, axis=1, keepdims=True), 1e-30)
     pj = G.js["meshes"][G.prims[0]["mesh"]]["primitives"][G.prims[0]["prim"]]
-    pmat = copy_material(G, pj["material"], g2) if "material" in pj else None
+    first_p_pre = np.full(Pb.nw, -1, np.int64)
+    first_p_pre[grp_p[prow][::-1]] = prow[::-1]
+    # colour match: one linear-light gain per channel makes the part's base colour
+    # meet the body's at the seams (mean over the rim vertices on both sides)
+    gain = np.ones(3)
+    override = {}
+    pmat_src = G.js["materials"][pj["material"]] if "material" in pj else {}
+    pbc = pmat_src.get("pbrMetallicRoughness", {}).get("baseColorTexture")
+    if prm["color_match"] and pbc is not None:
+        from PIL import Image as _Im
+        p_img_idx = G.js["textures"][pbc["index"]]["source"]
+        p_img = np.asarray(_Im.open(io.BytesIO(G.image_bytes(p_img_idx))).convert("RGB"))
+        a_cols, b_cols = [], []
+        for m_ in band_meta:
+            if "cap" in m_:
+                continue
+            ra = B.rep[m_["la"]]
+            for q in np.unique(B.face_prim[np.isin(B.F, ra).any(1)]):
+                bci = B.material(int(q)).get("pbrMetallicRoughness", {}).get("baseColorTexture")
+                if bci is None:
+                    continue
+                img_q = B.texture_image(bci)
+                pr_q = B.g.prims[int(q)]
+                sel = ra[(ra >= pr_q["v0"]) & (ra < pr_q["v0"] + pr_q["nv"])]
+                if len(sel):
+                    a_cols.append(sample_texture(img_q, B.g.UV[sel])[:, :3])
+            rb = np.array([int(r) for r in (first_p_pre[m_["lb"]]) if r >= 0])
+            if len(rb):
+                b_cols.append(sample_texture(p_img, G.UV[rb])[:, :3])
+        if a_cols and b_cols:
+            def robust(cols):
+                # skin, not hair or shadow: drop texels much darker than the side's median
+                c_ = np.concatenate(cols).astype(float)
+                lum = c_.mean(1)
+                keep = lum >= 0.6 * np.median(lum)
+                return np.median(_srgb_to_lin(c_[keep] if keep.any() else c_), 0)
+            gain = np.clip(robust(a_cols) / np.maximum(robust(b_cols), 1e-6), *prm["gain_clip"])
+            out_img = _lin_to_srgb(_srgb_to_lin(p_img) * gain)
+            buf = io.BytesIO()
+            _Im.fromarray(np.rint(out_img).astype(np.uint8)).save(buf, format="JPEG", quality=95)
+            override[p_img_idx] = (buf.getvalue(), "image/jpeg")
+    pmat = copy_material(G, pj["material"], g2, override) if "material" in pj else None
     attrs = {"POSITION": g2.add_accessor(part_pos, 34962, minmax=True),
              "NORMAL": g2.add_accessor(pn.astype(np.float32), 34962),
              "TEXCOORD_0": g2.add_accessor(G.UV[prow].astype(np.float32), 34962)}
@@ -1563,8 +1709,10 @@ def run_stitch(B, part_path, seams_path, out_path, params=None, front_axis="-Y",
     for Xb, Tb, meta in zip(band_X, band_T, band_meta):
         n, m = meta["na"], meta["nb"]
         posl = np.zeros((len(Xb), 3), np.float32)
-        posl[:n] = row_attr(first_s[meta["la"]], "pos")
-        posl[n:n + m] = part_pos[pmap[first_p[meta["lb"]]]]
+        if n:
+            posl[:n] = row_attr(first_s[meta["la"]], "pos")
+        if m:
+            posl[n:n + m] = part_pos[pmap[first_p[meta["lb"]]]]
         posl[n + m:] = to_local(B.frame.from_rig(Xb[n + m:]))
         nr = np.zeros((len(Xb), 3))
         c3 = np.cross(Xb[Tb[:, 1]] - Xb[Tb[:, 0]], Xb[Tb[:, 2]] - Xb[Tb[:, 0]])
@@ -1572,12 +1720,36 @@ def run_stitch(B, part_path, seams_path, out_path, params=None, front_axis="-Y",
             np.add.at(nr, Tb[:, k], c3)
         nr /= np.maximum(np.linalg.norm(nr, axis=1, keepdims=True), 1e-30)
         nlocal = B.frame.vec_from_rig(nr) @ pr["matrix"][:3, :3]
-        na_ = row_attr(first_s[meta["la"]], "nrm")
-        has_n = np.linalg.norm(na_, axis=1) > 0
-        nlocal[:n][has_n] = na_[has_n]
-        nlocal[n:n + m] = pn[pmap[first_p[meta["lb"]]]]
+        if n:
+            na_ = row_attr(first_s[meta["la"]], "nrm")
+            has_n = np.linalg.norm(na_, axis=1) > 0
+            nlocal[:n][has_n] = na_[has_n]
+        if m:
+            nlocal[n:n + m] = pn[pmap[first_p[meta["lb"]]]]
         nlocal /= np.maximum(np.linalg.norm(nlocal, axis=1, keepdims=True), 1e-30)
+        if n + m and len(Xb) > n + m:
+            # rim normals stay (no shading seam); the band's interior eases into them
+            Xl = posl.astype(float)
+            nlocal = blend_rim_normals(Xl, Tb, n + m, nlocal[:n + m], prm["normal_feather_mm"] / 1000
+                                       / max(B.frame.s, 1e-12) * 1.0)
         # band UV: s along the loop (arc length of the nearest rim-A point), t across
+        if "cap" in meta:
+            # a cap: one side only, laid out flat by a conformal map
+            uvl = pk.lscm(Xb, Tb)
+            if (pk.orient_rows(uvl, Tb) <= 0).mean() > 0.5:
+                uvl[:, 0] = -uvl[:, 0]
+            uvl -= uvl.min(0)
+            meta["width_m"] = float(max(np.ptp(uvl[:, 1]), 1e-4))
+            ss = uvl[:, 0]
+            tt = uvl[:, 1] / meta["width_m"]
+            meta["t_side"] = 0.0 if meta["cap"] == "s" else 1.0
+            allX.append(Xb)
+            allN.append(nlocal)
+            allT.append(Tb + off)
+            uv_cols.append(np.c_[ss, tt])
+            allUV.append(posl)
+            off += len(Xb)
+            continue
         A_pts = Xb[:n]
         seg = np.linalg.norm(np.roll(A_pts, -1, 0) - A_pts, axis=1)
         sA = np.r_[0, np.cumsum(seg)[:-1]]
@@ -1619,7 +1791,8 @@ def run_stitch(B, part_path, seams_path, out_path, params=None, front_axis="-Y",
                                 ("emissiveTexture", mat.get("emissiveTexture"))) if v is not None}
     imgs = {k: B.texture_image(v) for k, v in slots.items()}
     ref_img = imgs.get("baseColorTexture", next(iter(imgs.values()), None))
-    ring_all = np.flatnonzero(~del_mask & np.isin(B.Fw, np.concatenate([m_["la"] for m_ in band_meta])).any(1))
+    ring_all = np.flatnonzero(~del_mask & np.isin(B.Fw, np.concatenate([m_["la"] for m_ in band_meta] +
+                                                                        [np.zeros(0, np.int64)])).any(1))
     ring_pi = ring_all[B.face_prim[ring_all] == pi]
     rho = (_texel_density(B, ring_pi if len(ring_pi) else ring_all, ref_img.shape)
            if ref_img is not None else 1024 / 0.1) * prm["tex_scale"]
@@ -1637,7 +1810,9 @@ def run_stitch(B, part_path, seams_path, out_path, params=None, front_axis="-Y",
     UVn = (uvpix / [TW, TH]).astype(np.float32)
     ys, xs, ts, bs = _rasterize(uvpix, Tband, TW, TH)
     p3 = (Xband[Tband[ts]] * bs[:, :, None]).sum(1)
-    tw = (np.concatenate([u[:, 1] for u in uv_cols])[Tband[ts]] * bs).sum(1)
+    tw_v = np.concatenate([u[:, 1] if "cap" not in m_ else np.full(len(u), m_["t_side"])
+                           for u, m_ in zip(uv_cols, band_meta)])
+    tw = (tw_v[Tband[ts]] * bs).sum(1)
     import open3d as o3d
     src_s = ring_all
     scn_s = _make_scene(B.V, B.F[src_s])
@@ -1646,7 +1821,8 @@ def run_stitch(B, part_path, seams_path, out_path, params=None, front_axis="-Y",
     ws = ans_s["primitive_uvs"].numpy()
     uv_s = (B.g.UV[B.F[fs, 0]] * (1 - ws[:, 0] - ws[:, 1])[:, None] + B.g.UV[B.F[fs, 1]] * ws[:, :1]
             + B.g.UV[B.F[fs, 2]] * ws[:, 1:2])
-    ring_pf = np.flatnonzero(keep_p & np.isin(Fw_p, np.concatenate([m_["lb"] for m_ in band_meta])).any(1))
+    ring_pf = np.flatnonzero(keep_p & np.isin(Fw_p, np.concatenate([m_["lb"] for m_ in band_meta] +
+                                                                     [np.zeros(0, np.int64)])).any(1))
     scn_p = _make_scene(Vp, G.F[ring_pf])
     ans_p = scn_p.compute_closest_points(o3d.core.Tensor(p3.astype(np.float32)))
     fpp = ring_pf[ans_p["primitive_ids"].numpy().astype(np.int64)]
@@ -1696,6 +1872,8 @@ def run_stitch(B, part_path, seams_path, out_path, params=None, front_axis="-Y",
             pim = Image.open(io.BytesIO(G.image_bytes(G.js["textures"][pslots[k]["index"]]["source"])))
             pim = np.asarray(pim.convert("RGBA" if C == 4 else "RGB"))
             b_col = _bilinear(pim, uv_p)[:, :C]
+            if k == "baseColorTexture" and prm["color_match"]:
+                b_col[:, :3] = _lin_to_srgb(_srgb_to_lin(b_col[:, :3]) * gain)
         else:
             b_col = a_col
         out = np.zeros((TH, TW, C))
@@ -1727,11 +1905,15 @@ def run_stitch(B, part_path, seams_path, out_path, params=None, front_axis="-Y",
     g2.save(str(out_path))
     t_write = time.time() - t1
     patch_json = Path(str(out_path) + ".patch.json")
-    patch_json.write_text(json.dumps({"faces": faces.tolist()}))
+    # judge the stitch by its seam: the band primitive (the last one), not the part's own detail
+    patch_json.write_text(json.dumps({"faces": faces.tolist(), "judge_last_prims": 1}))
     rep = {"out": str(out_path), "part": str(part_path), "seams": str(seams_path), "params": prm,
            "replaced_faces": int(len(faces)), "part_faces": int(keep_p.sum()),
-           "bands": [{"scaffold_rim": len(m_["la"]), "part_rim": len(m_["lb"])} for m_ in band_meta],
-           "band_triangles": int(len(Tband)), "texture": {"size": [TW, TH], "texels_per_mm": round(rho / 1000, 3)},
+           "bands": [{"scaffold_rim": len(m_["la"]), "part_rim": len(m_["lb"])} for m_ in band_meta
+                     if "cap" not in m_],
+           "caps": [{"side": "scaffold" if m_["cap"] == "s" else "part", "rim": int(m_["na"] or m_["nb"])}
+                    for m_ in band_meta if "cap" in m_],
+           "band_triangles": int(len(Tband)), "color_gain": [round(float(x), 3) for x in gain], "texture": {"size": [TW, TH], "texels_per_mm": round(rho / 1000, 3)},
            "patch": str(patch_json)}
     ang = mk.min_angles_deg(Xband, Tband)
     rep["band_min_angle_deg_p0_p1_p5"] = [round(float(x), 2) for x in np.percentile(ang, [0, 1, 5])]

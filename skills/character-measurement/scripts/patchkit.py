@@ -1115,8 +1115,15 @@ def cut_by_planes(V, F, attrs, planes, offset, snap=None):
     if snap is None:
         e = np.linalg.norm(V[F[:, 0]] - V[F[:, 1]], axis=1)
         snap = 0.25 * float(np.median(e))
-    for p, nrm in planes:
+    for pl in planes:
+        p, nrm = pl[0], pl[1]
+        radius = pl[2] if len(pl) > 2 else None
         d = (V - p) @ nrm - offset
+        if radius is not None:
+            # the plane only cuts within `radius` of its axis (a disk, not a wall)
+            rel = V - p
+            r = np.linalg.norm(rel - np.outer(rel @ nrm, nrm), axis=1)
+            d = np.where(r <= radius, d, np.abs(d) + snap * 4)
         near = np.abs(d) < snap
         if near.any():
             # slide snapped vertices onto the plane; attrs follow the same move

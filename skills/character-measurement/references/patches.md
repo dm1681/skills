@@ -156,18 +156,25 @@ generation.
 1. **Register** the part into the character's glTF space, so the same rig frame
    applies to both.
 2. **Declare the seams** as planes in the rig frame:
-   `{"planes": [{"point": [x, y, z], "normal": [nx, ny, nz]}]}`. Each normal
-   points into the part's kept side. A torso has a neck plane and a waist plane;
-   an arm has one plane at the shoulder.
+   `{"planes": [{"point": [x, y, z], "normal": [nx, ny, nz], "radius": r}]}`. Each
+   normal points into the part's kept side.
+   - A plane without a radius cuts everywhere it extends. With a radius, it cuts
+     only within r of its axis, like a disk.
+   - A torso needs neck and waist planes plus shoulder planes with radii. Without
+     the radii, a shoulder plane nearly level with a hanging arm would also slice
+     through the chest.
+   - An arm needs one plane.
 3. **Run**
    `patch.py stitch --base CHAR.glb --part PART.glb --seams SEAMS.json --out OUT.glb
    [--params P.json]`. It works as follows:
    - It cuts the part exactly along the planes, half the gap (`gap_mm`, default
      8) inside them.
    - It deletes the character's faces within `reach_mm` of the part, out to half
-     the gap past the planes. It never deletes faces matched by `protect`
-     (`{"luma_max": L}` and/or `{"colors": [...], "tol": 40}`), such as hair lying
-     on the body the part covers. It then removes the staircase teeth from that
+     the gap past the planes. It never deletes faces matched by `protect`:
+     `{"luma_max": L}`, `{"colors": [...], "tol": 40}`, or `{"above_part_mm": d}`
+     (more than d above the part's surface along its outward normal). Use it for
+     hair lying on the body the part covers. Prefer `above_part_mm` when the
+     outfit shares the hair's colour. It then removes the staircase teeth from that
      rim.
    - It pairs each character rim with the part rim it meets and bridges them with
      a band. The band is zipped by turn around the loop, refined, faired with
