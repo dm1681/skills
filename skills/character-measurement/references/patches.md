@@ -1,0 +1,134 @@
+# Patch contract
+
+Vertex moves cannot remove a flap, close a fold or delete a blob: the extra
+surface is still there, only hidden or bent. A **patch** deletes a declared set of
+faces and rebuilds that region. The contract keeps the regression baseline safe:
+
+- Every byte outside the patch stays identical: the original vertex buffers,
+  images and materials. Each original index buffer only loses the patch's
+  triangles.
+- The new surface is an extra primitive with its own material and textures.
+- `check.py --patch PATCH.json` verifies all of this. `patch.py fill` runs it on
+  every output.
+
+Use a patch for topology defects: flaps, shards, folds, blobs and holes. Use a
+vertex-only sweep ([sweeps.md](sweeps.md)) for everything else.
+
+## Steps
+
+1. **Seed from evidence.** Start from what the gate saw, such as visible back
+   faces in the back-face crops or a crease in clay. Done when you can name the
+   region in chart coordinates. For a head that is theta (degrees) and z
+   (metres), about the gate's head pivot.
+2. **Select.** Write a recipe and run
+   `patch.py select --base B.glb --recipe R.json --out P.json --evidence STAGE_DIR
+   [--target T.npz] --preview P.png`. Read the report and the preview. Done when
+   both of these hold:
+   - every rim loop is free of `problems` (pinches, non-manifold edges);
+   - the preview's red tint covers the defect and nothing you mean to keep.
+3. **Sweep.** Run `patch.py sweep --base B.glb --patch P.json --out DIR --evidence
+   STAGE_DIR --config CFG --params PARAMS.json [--target T]` with four to eight
+   variants. It fills each variant, checks it, renders clay, back-face and studio
+   crops through the gate's head cameras, and runs the paired face screen. Done
+   when one variant passes the contract with fewer visible back-face pixels and a
+   face screen of `SAME` or `BETTER`.
+4. **Gate** the chosen GLB as a new run, with `--prev` set to the evidence it
+   started from.
+
+## Choosing the fill
+
+| Mode | How | Use when |
+|---|---|---|
+| `chart` | A height field over a cylinder about the head pivot, or over a plane. It cannot fold. | Every rim loop projects to a simple loop. `select` reports `fillable: true`. |
+| `disk` | Each rim loop is filled in 3D: minimum-area triangulation, refinement, then thin-plate fairing with the kept one-ring. Edge flips, tangential smoothing and short-edge collapses follow. | The rim crosses itself on the chart, as at flaps, slits and overhangs. |
+| `auto` | `chart` when the rim allows it, else `disk`. | The default. |
+
+| `target_mode` | The fill follows | Use it to |
+|---|---|---|
+| `none` | The thinnest surface across the rim | Remove a protrusion |
+| `file` | `--target`: a radial grid `.npz` or a `.glb` | Rebuild toward a style-matched surface, such as a Tripo consensus forehead |
+| `envelope` | The old outer surface | Remesh in place. It loses sharp creases (see Gotchas). |
+| `mixed` | `--target` where the visible colour is skin (`skin_colors`), the envelope elsewhere | Resurface skin and keep hair, jewellery and reliefs |
+
+`blend_mm` sets how fast the rim's offset from the target fades. Sweep 2-6 mm.
+For `disk`, `density` 1-2 sets how many interior vertices the fill gets; above 2,
+slivers appear and the check fails them.
+
+## Recipes that worked
+
+**Shards and flaps** (a Tripo character's temple shards: thin skin flaps fused to
+a hanging hair lock):
+
+```json
+{"chart": {"type": "cylinder", "pivot": "evidence"},
+ "steps": [
+   {"op": "visible_back"},
+   {"op": "chart_box", "boxes": [[12, 32, 1.638, 1.672], [-32, -12, 1.638, 1.672]], "mode": "keep"},
+   {"op": "flood", "rings": 40, "height": {"min_mm": 0.6, "max_mm": 16}, "luma": {"min": 100}},
+   {"op": "drop_small", "min_faces": 8},
+   {"op": "grow", "rings": 2},
+   {"op": "fix_pinches"}]}
+```
+
+Visible back faces seed the selection. The flood follows the flap while it stays
+above the skin, and `luma` stops it at the dark hair. The two extra rings put the
+rim on clean surface. The parameters were `{"mode": "disk", "target_mode": "file",
+"density": 2, "blend_mm": 4}` with the consensus forehead target. Results:
+
+- visible back-face pixels over the three head cameras: 3,305 → 868;
+- creases around the patches: 339 → 145;
+- face screen: `SAME`;
+- the contract passes.
+
+Without the `luma` stop, the flood leaks into the hair lock.
+
+**Smooth skin** (chart fill): `chart_box` around the area, then `height`
+(rel `target`, ±5 mm), then `fix_pinches`. On real skin this gave a minimum
+angle of 4-6 degrees, every face facing out, and no new creases.
+
+## Reading the select report
+
+- `fillable`: `true` when every rim loop is simple on the chart and nested the
+  right way. `chart` mode needs it; `disk` mode does not.
+- `loops[].crossings_at`: where a rim crosses itself, as `[theta, z]` points.
+  The preview circles them. A crossing means the rim runs over two layers at
+  once: under an overhang, along a fold, or across a flap's two sides.
+- `problems`: pinches (a rim vertex with two ways out) and edges with more than
+  one kept or patch face. `fix_pinches` absorbs the kept faces at pinches.
+- `components`: patch pieces. Each piece is filled independently.
+
+## Gotchas
+
+- **Overhangs fold the chart.** Where a hair roll's S-curve turns edge-on to the
+  head axis, its projection folds over. Any rim that crosses there crosses
+  itself. Keep chart rims on outward-facing, single-layer surface, or use
+  `disk`. The `layers` op finds the multi-layer columns, but on a mesh whose
+  hair overhangs along long curves it spreads far along them.
+- **`thin` and `covered` flag more than flaps.** They also flag the outer skin
+  that lies on a hidden fold, and skin just under a tight overhang. Combine them
+  with a region and a height window.
+- **Hidden folds under the visible skin** (several surfaces stacked within a
+  millimetre) are not solved yet. Disk-filling the covered layers' slits made
+  strips that face inward. Repair those with vertex moves (compress the layers)
+  until a fold-collapse fill exists.
+- **`envelope` resamples.** A sharp crease (a brow line, a fold edge) aliases
+  into streaks at the new vertex spacing. Use it on smooth regions.
+- **Liepa's dihedral criterion** (`liepa_dihedral: true`) aligns the first
+  triangulation with the kept faces around the rim. When those are crumpled, it
+  copies the crumple: in the test it left more than twice the visible back faces
+  of the minimum-area start. It is off by default.
+- **Rim normals.** Rim rows keep the kept side's stored normals, so shading has
+  no seam. Those normals were computed with the deleted faces, so `blend` eases
+  the interior into them over `normal_feather_mm`.
+- **Downstream assets.** Each patch adds one primitive with one material and PNG
+  textures, and drops the normal map in the patch. Engines import it as an extra
+  material slot. Stacked patches add one primitive each.
+- **The face screen threshold is provisional** (see [sweeps.md](sweeps.md)).
+  Across the shard sweeps, variants with nearly the same geometry scored paired
+  deltas from +0.0014 to +0.0037. Treat `WORSE` close to the threshold as
+  "gate it".
+
+## Self-test
+
+`uv run scripts/selftest_patch.py` builds a textured sphere with a spike, patches
+it in both modes and asserts the contract (about 10 s).

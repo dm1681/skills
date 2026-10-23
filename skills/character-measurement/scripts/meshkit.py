@@ -150,7 +150,90 @@ class GLB:
             local /= np.maximum(np.linalg.norm(local, axis=1, keepdims=True), 1e-12)
             self.view(pr["nrm"])[sel - pr["v0"]] = local.astype(np.float32)
 
+    # ------------------------------------------------- structural edits (patches)
+    # A patch rewrites one index accessor and appends a primitive, a material and
+    # images. Replaced and added buffer views are kept aside and the BIN chunk is
+    # rebuilt on save, view by view in the original order, so every untouched
+    # view's bytes (vertex data, images) are copied unchanged.
+
+    def view_bytes(self, bv_idx):
+        if bv_idx in getattr(self, "_views_new", {}):
+            return self._views_new[bv_idx]
+        bv = self.js["bufferViews"][bv_idx]
+        o = bv.get("byteOffset", 0)
+        return bytes(self.bin[o:o + bv["byteLength"]])
+
+    def image_bytes(self, img_idx):
+        return self.view_bytes(self.js["images"][img_idx]["bufferView"])
+
+    def _views(self):
+        if not hasattr(self, "_views_new"):
+            self._views_new = {}
+        return self._views_new
+
+    def add_view(self, data, target=None):
+        js = self.js
+        bv = {"buffer": 0, "byteOffset": 0, "byteLength": len(data)}
+        if target:
+            bv["target"] = target
+        js["bufferViews"].append(bv)
+        i = len(js["bufferViews"]) - 1
+        self._views()[i] = bytes(data)
+        return i
+
+    def add_accessor(self, arr, target=None, minmax=False):
+        """Append an accessor holding `arr` (float32 VECn or uint16/uint32 SCALAR)."""
+        arr = np.ascontiguousarray(arr)
+        ct = {np.dtype(np.float32): 5126, np.dtype(np.uint32): 5125, np.dtype(np.uint16): 5123,
+              np.dtype(np.uint8): 5121}[arr.dtype]
+        n = 1 if arr.ndim == 1 else arr.shape[1]
+        acc = {"bufferView": self.add_view(arr.tobytes(), target), "byteOffset": 0, "componentType": ct,
+               "count": int(arr.shape[0]), "type": {1: "SCALAR", 2: "VEC2", 3: "VEC3", 4: "VEC4"}[n]}
+        if minmax:
+            a2 = arr.reshape(len(arr), -1)
+            acc["min"] = [float(v) for v in a2.min(0)]
+            acc["max"] = [float(v) for v in a2.max(0)]
+        self.js["accessors"].append(acc)
+        return len(self.js["accessors"]) - 1
+
+    def set_indices(self, prim_entry, local_idx):
+        """Replace a primitive's index data (faces deleted), keeping its component
+        type. The old view is rewritten when no other accessor shares it, else a
+        new view is added."""
+        p = self.js["meshes"][prim_entry["mesh"]]["primitives"][prim_entry["prim"]]
+        acc = self.js["accessors"][p["indices"]]
+        dt = CT[acc["componentType"]]
+        data = np.ascontiguousarray(np.asarray(local_idx).reshape(-1).astype(dt)).tobytes()
+        shared = sum(1 for a in self.js["accessors"] if a.get("bufferView") == acc["bufferView"]) > 1
+        if shared or acc.get("byteOffset", 0) or self.js["bufferViews"][acc["bufferView"]].get("byteStride"):
+            acc["bufferView"] = self.add_view(data, 34963)
+            acc["byteOffset"] = 0
+        else:
+            self._views()[acc["bufferView"]] = data
+            self.js["bufferViews"][acc["bufferView"]]["byteLength"] = len(data)
+        acc["count"] = int(len(data) // np.dtype(dt).itemsize)
+
+    def add_image(self, data, mime, name=None):
+        im = {"bufferView": self.add_view(data), "mimeType": mime}
+        if name:
+            im["name"] = name
+        self.js.setdefault("images", []).append(im)
+        return len(self.js["images"]) - 1
+
     def save(self, path):
+        if getattr(self, "_views_new", None):
+            out = bytearray()
+            for i, bv in enumerate(self.js["bufferViews"]):
+                if bv.get("buffer", 0) != 0:
+                    raise ValueError("external buffers are not supported")
+                data = self.view_bytes(i)
+                out += b"\0" * (-len(out) % 4)
+                bv["byteOffset"] = len(out)
+                bv["byteLength"] = len(data)
+                out += data
+            self.js["buffers"][0]["byteLength"] = len(out)
+            self.bin = out
+            self._views_new = {}
         jb = json.dumps(self.js, separators=(",", ":")).encode("utf-8")
         jb += b" " * (-len(jb) % 4)
         binb = bytes(self.bin) + b"\0" * (-len(self.bin) % 4)
@@ -265,7 +348,21 @@ def coincident_rows(P):
     """Group id per row: rows with bit-identical positions (UV-seam copies) share one."""
     key = np.ascontiguousarray(P.astype(np.float32)).view(np.dtype((np.void, 12))).ravel()
     _, inv = np.unique(key, return_inverse=True)
-    return inv
+    return inv.ravel()
+
+
+def welded(P, F):
+    """(groups, welded faces): faces re-indexed by position group, so UV seams
+    and patch borders (which duplicate rows) do not count as open edges."""
+    grp = coincident_rows(P)
+    return grp, grp[F]
+
+
+def open_edge_count(P, F):
+    """Open (boundary) edges of the position-welded mesh: real holes and cracks,
+    not UV seams."""
+    grp, Fw = welded(P, F)
+    return boundary_edge_count(Fw, int(grp.max()) + 1 if len(grp) else 0)
 
 
 def expand_coincident(rows, groups):

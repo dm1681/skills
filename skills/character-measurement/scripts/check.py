@@ -14,7 +14,9 @@ Contracts:
                          the edit region is every vertex that moved (or --region).
   patch (--patch P.json) faces listed in P.json ({"faces": [base face ids]}) may be
                          deleted and replaced; every other base face must survive
-                         with identical positions and UVs.
+                         with identical positions and UVs, the original vertex
+                         buffers, images and materials must be byte-identical, and
+                         each original index buffer may only lose patch triangles.
 
 Checks (all differential: the base mesh's own defects are not counted):
   outside_unchanged   nothing outside the region moved or changed
@@ -24,7 +26,9 @@ Checks (all differential: the base mesh's own defects are not counted):
                       were not slivers before
   new_creases         interior edges in the edit sharper than crease_deg that
                       were not that sharp before
-  boundary_delta      change in open boundary edges (holes opened is positive)
+  boundary_delta      change in open edges of the position-welded mesh (holes or
+                      cracks opened is positive; UV seams and patch borders, which
+                      duplicate rows, are not open)
   new_self_intersect  self-intersecting triangle pairs in and around the edit
                       that the base did not have (--self-intersect; Open3D)
   target              share of edited vertices within target_mm of a target
@@ -97,10 +101,10 @@ def target_distances(points_rig, target, frame):
     return cKDTree(np.r_[pts, V]).query(points_rig)[0], "mesh samples"
 
 
-def self_intersections(V, F, faces):
-    """Self-intersecting pairs among `faces` and their 2-ring (Open3D)."""
+def self_intersections(V, F, faces, rings=2):
+    """Self-intersecting pairs among `faces` and their `rings`-ring (Open3D)."""
     import open3d as o3d
-    sub_f = mk.grow_faces(F, faces, 2, len(V))
+    sub_f = mk.grow_faces(F, faces, rings, len(V)) if rings else np.asarray(faces)
     verts, inv = np.unique(F[sub_f], return_inverse=True)
     m = o3d.geometry.TriangleMesh(o3d.utility.Vector3dVector(V[verts]),
                                   o3d.utility.Vector3iVector(inv.reshape(-1, 3).astype(np.int32)))
@@ -209,17 +213,25 @@ def check(base, cand, front_axis="-Y", region=None, patch=None, target=None, rul
             "base_faces_outside_patch": int(len(keep)), "missing_or_changed": int((~survived).sum()),
             "verdict": "PASS" if survived.all() else "FAIL"}
         out["region"] = {"deleted_faces": int(len(del_faces)), "new_faces": int(len(new_faces))}
-        faces = mk.grow_faces(gc.F, new_faces, 1, len(gc.P)) if len(new_faces) else new_faces
-        nc, area_c = mk.face_normals(Vc, gc.F[faces])
         C["new_flips"] = {"value": None, "verdict": "REPORT",
                           "note": "no per-face correspondence in a patch; folds show as creases"}
         C["new_turned"] = {"value": None, "verdict": "REPORT"}
-        F_b, F_c = gb.F, gc.F
-        faces_b = mk.grow_faces(gb.F, del_faces, 1, len(gb.P)) if len(del_faces) else del_faces
+        C["bytes_outside_identical"] = _patch_bytes(gb, gc, del_faces)
+        # quality around the patch is judged on the welded mesh: the new faces use
+        # their own rows along the border, so index topology would not see across it
+        gw_b, Fw_b = mk.welded(gb.P, gb.F)
+        gw_c, Fw_c = mk.welded(gc.P, gc.F)
+        nwb, nwc = int(gw_b.max()) + 1, int(gw_c.max()) + 1
+        faces = mk.grow_faces(Fw_c, new_faces, 1, nwc) if len(new_faces) else new_faces
+        faces_b = mk.grow_faces(Fw_b, del_faces, 1, nwb) if len(del_faces) else del_faces
+        Vb_w, Vc_w = np.zeros((nwb, 3)), np.zeros((nwc, 3))
+        Vb_w[gw_b], Vc_w[gw_c] = Vb, Vc
+        F_b, F_c = Fw_b, Fw_c
+        Vb, Vc = Vb_w, Vc_w
 
     if out["contract"] == "patch":
         _patch_quality(C, R, Vb, Vc, F_b, F_c, faces, faces_b, self_intersect)
-    bd = mk.boundary_edge_count(gc.F, len(gc.P)) - mk.boundary_edge_count(gb.F, len(gb.P))
+    bd = mk.open_edge_count(gc.P, gc.F) - mk.open_edge_count(gb.P, gb.F)
     C["boundary_delta"] = {"value": int(bd), "verdict": verdict(bd, R["boundary_delta_max"])}
     if target and len(faces):
         rows_t = np.unique(F_c[faces])
@@ -231,6 +243,35 @@ def check(base, cand, front_axis="-Y", region=None, patch=None, target=None, rul
                        "verdict": verdict(frac, R["target_fraction_min"], higher_bad=False)}
     vs = [c["verdict"] for c in C.values()]
     out["verdict"] = "FAIL" if "FAIL" in vs else "PASS"
+    return out
+
+
+def _patch_bytes(gb, gc, del_faces):
+    """Byte-level invariants of the patch contract on the original primitives."""
+    out = {"vertex_buffers": True, "indices_only_lost_patch": True, "images": True, "materials": True}
+    for pb, pc in zip(gb.prims, gc.prims):
+        jb = gb.js["meshes"][pb["mesh"]]["primitives"][pb["prim"]]
+        jc = gc.js["meshes"][pc["mesh"]]["primitives"][pc["prim"]]
+        if set(jb["attributes"]) != set(jc["attributes"]):
+            out["vertex_buffers"] = False
+            continue
+        for k in jb["attributes"]:
+            ab, ac = gb.view(jb["attributes"][k]), gc.view(jc["attributes"][k])
+            if ab.shape != ac.shape or ab.dtype != ac.dtype or not np.array_equal(ab, ac):
+                out["vertex_buffers"] = False
+        fb = gb.F[pb["f0"]:pb["f0"] + pb["nf"]]
+        keep = ~np.isin(np.arange(pb["f0"], pb["f0"] + pb["nf"]), del_faces)
+        fc = gc.F[pc["f0"]:pc["f0"] + pc["nf"]]
+        if fc.shape != fb[keep].shape or not np.array_equal(fc - pc["v0"], fb[keep] - pb["v0"]):
+            out["indices_only_lost_patch"] = False
+    for i in range(len(gb.js.get("images", []))):
+        if gb.image_bytes(i) != gc.image_bytes(i):
+            out["images"] = False
+    nm = len(gb.js.get("materials", []))
+    if json.dumps(gb.js.get("materials", []), sort_keys=True) != json.dumps(gc.js.get("materials", [])[:nm],
+                                                                          sort_keys=True):
+        out["materials"] = False
+    out["verdict"] = "PASS" if all(v for k, v in out.items() if k != "verdict") else "FAIL"
     return out
 
 
@@ -252,8 +293,12 @@ def _patch_quality(C, R, Vb, Vc, F_b, F_c, faces, faces_b, self_intersect):
     else:
         C["new_creases"] = {"value": 0, "verdict": "PASS"}
     if self_intersect and len(faces):
-        si_c = self_intersections(Vc, F_c, faces)
-        si_b = self_intersections(Vb, F_b, faces_b) if len(faces_b) else 0
+        lo = Vc[F_c[faces]].reshape(-1, 3).min(0) - 0.002
+        hi = Vc[F_c[faces]].reshape(-1, 3).max(0) + 0.002
+        near_c = np.flatnonzero(np.all((Vc[F_c].min(1) <= hi) & (Vc[F_c].max(1) >= lo), axis=1))
+        near_b = np.flatnonzero(np.all((Vb[F_b].min(1) <= hi) & (Vb[F_b].max(1) >= lo), axis=1))
+        si_c = self_intersections(Vc, F_c, near_c, rings=0)
+        si_b = self_intersections(Vb, F_b, near_b, rings=0) if len(near_b) else 0
         C["new_self_intersect"] = {"value": max(0, si_c - si_b), "now": si_c, "before": si_b,
                                    "verdict": verdict(max(0, si_c - si_b), R["new_self_intersect"])}
 

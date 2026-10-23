@@ -102,12 +102,26 @@ class FaceScreen:
         self.best = self._score_current("best")
 
     def screen(self, V, N, moved_rows):
+        """A vertex edit of the session's mesh: footprint, then paired scores."""
         fp = self.ms.visible(moved_rows, self.cams["front"], self.box)
         out = {"footprint": {"edited_in_face_box": fp["in_box"], "visible": fp["visible"]}}
         if fp["visible"] == 0:
             out["verdict"] = "UNAFFECTED"
             return out
         self.ms.set(V, N)
+        return self._paired(out)
+
+    def screen_loaded(self, ms_c, changed_rows):
+        """A candidate with its own topology (a patch), already loaded as session
+        ms_c in the same server; changed_rows are its new or edited rows."""
+        fp = ms_c.visible(changed_rows, self.cams["front"], self.box)
+        out = {"footprint": {"edited_in_face_box": fp["in_box"], "visible": fp["visible"]}}
+        if fp["visible"] == 0:
+            out["verdict"] = "UNAFFECTED"
+            return out
+        return self._paired(out)
+
+    def _paired(self, out):
         cand = self._score_current("cand")
         d = [cand[k] - self.best[k] for k in self.cams if cand[k] is not None and self.best[k] is not None]
         mean = float(np.mean(d)) if d else None

@@ -117,6 +117,9 @@ confirm".
 - **The back-face look paints every front face one flat grey.** Moving
   front-facing skin changes nothing there. Use the clay crop to see the shape,
   and the back-face crop only to see folds.
+- **Topology defects need a patch.** A flap, fold or blob cannot be removed by
+  moving vertices. `patch.py sweep` runs the same crops, back-face counts and
+  face screen over patch fills: see [patches.md](patches.md).
 - **Variants write only POSITION and NORMAL.** They change the moved rows and
   the normals of their one-ring, inside the base GLB's buffers. Indices, UVs,
   materials and images stay byte-identical, which `check.py` confirms.

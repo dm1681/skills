@@ -33,6 +33,20 @@ All notable changes to this repository are documented here. Versions follow
   The gate also reuses the previous stage's head framing, so a face edit no
   longer moves the head cameras, and full-body back renders no longer
   overwrite the front camera's sidecar.
+  A patch contract handles topology repair (`patch.py`, `patchkit.py`):
+  - `select` declares the faces to rebuild with a recipe (chart regions, the
+    gate cameras' visible back faces, floods, height, colour and thickness
+    filters) and reports whether the rim projects cleanly.
+  - `fill` deletes them and rebuilds the region as a height field over a
+    cylinder or plane, or as a 3D hole fill. It fairs the fill with the kept
+    one-ring, optionally pulls it onto a target surface, and re-bakes texture
+    into its own primitive and material.
+  - `sweep` ranks fill variants with gate-camera crops and the face screen.
+  - Outside the patch every byte stays identical. `check.py --patch` verifies
+    this, judging openings, creases and slivers on the position-welded mesh.
+  - On a real character it removed two temple shards: visible back-face pixels
+    fell from 3,305 to 868, the face screen held, and the contract passed.
+
 
 - `--rea` and a dashboard row for [REA](https://github.com/morluto/rea), an
   external tool. It runs REA's own setup (`npx -y rea-agents@6.4.0 setup`),
