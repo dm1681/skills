@@ -1207,7 +1207,8 @@ def run_fill(B, patch_path, out_path, params=None, target_path=None, evidence=No
     g2 = mk.GLB(B.path)
     pr = g2.prims[pi]
     keep_local = (B.F[pr["f0"]:pr["f0"] + pr["nf"]] - pr["v0"])[~mask[pr["f0"]:pr["f0"] + pr["nf"]]]
-    g2.set_indices(pr, keep_local)
+    if len(keep_local):
+        g2.set_indices(pr, keep_local)
     Minv = np.linalg.inv(pr["matrix"])
     # rim rows: the exact float32 local position of a row of the patched primitive,
     # so the new rows weld bit-for-bit to the kept surface
@@ -1259,6 +1260,8 @@ def run_fill(B, patch_path, out_path, params=None, target_path=None, evidence=No
     js["materials"].append(newmat)
     js["meshes"][pr["mesh"]]["primitives"].append({"attributes": attrs, "indices": ind, "mode": 4,
                                                    "material": len(js["materials"]) - 1})
+    if not len(keep_local):
+        g2.drop_primitives([pr])            # the patch took the whole primitive
     Path(out_path).parent.mkdir(parents=True, exist_ok=True)
     g2.save(out_path)
     tim["write"] = round(time.time() - t1, 2)
@@ -1416,10 +1419,12 @@ def run_stitch(B, part_path, seams_path, out_path, params=None, front_axis="-Y",
     if probs_s:
         raise PatchError(json.dumps({"error": "scaffold rim problems", "problems": probs_s[:10]}))
     faces = np.flatnonzero(del_mask)
-    prims = np.unique(B.face_prim[faces])
-    if len(prims) != 1:
-        raise PatchError(f"the replaced region spans scaffold primitives {prims.tolist()}")
-    pi = int(prims[0])
+    prims = [int(k) for k in np.unique(B.face_prim[faces])]
+    if len({B.g.prims[k]["mesh"] for k in prims}) != 1:
+        raise PatchError(f"the replaced region spans meshes with their own transforms: primitives {prims}")
+    # the band's material follows the primitive most of the kept rim faces use
+    ring_any = np.flatnonzero(~del_mask & np.isin(B.Fw, np.concatenate([np.asarray(l) for l in loops_s])).any(1))
+    pi = int(np.bincount(B.face_prim[ring_any], minlength=len(B.g.prims)).argmax()) if len(ring_any) else prims[0]
     # ---- pair each scaffold rim with the part rim it meets
     VpW = np.zeros((Pb.nw, 3))
     VpW[grp_p] = Vp
@@ -1478,9 +1483,16 @@ def run_stitch(B, part_path, seams_path, out_path, params=None, front_axis="-Y",
     # ---- write
     t1 = time.time()
     g2 = mk.GLB(B.path)
+    emptied = []
+    for k in prims:
+        prk = g2.prims[k]
+        loc = B.F[prk["f0"]:prk["f0"] + prk["nf"]] - prk["v0"]
+        left = loc[~del_mask[prk["f0"]:prk["f0"] + prk["nf"]]]
+        if len(left):
+            g2.set_indices(prk, left)
+        else:
+            emptied.append(prk)              # wholly replaced: removed below, data untouched
     pr = g2.prims[pi]
-    loc = B.F[pr["f0"]:pr["f0"] + pr["nf"]] - pr["v0"]
-    g2.set_indices(pr, loc[~del_mask[pr["f0"]:pr["f0"] + pr["nf"]]])
     Minv = np.linalg.inv(pr["matrix"])
     to_local = lambda Pw: (Pw @ Minv[:3, :3].T + Minv[:3, 3]).astype(np.float32)  # noqa: E731
     js = g2.js
@@ -1508,16 +1520,32 @@ def run_stitch(B, part_path, seams_path, out_path, params=None, front_axis="-Y",
     # first row per welded part vertex (for the band's part-side positions and normals)
     first_p = np.full(Pb.nw, -1, np.int64)
     first_p[grp_p[prow][::-1]] = prow[::-1]
-    # the bands: rim A rows copy the scaffold's float32 positions, rim B rows the part's
-    rows_in_prim = np.arange(pr["v0"], pr["v0"] + pr["nv"])
+    # the bands: rim A rows copy the scaffold's float32 positions (from whichever
+    # primitive of this mesh holds them), rim B rows the part's
+    same_mesh = [k for k, p_ in enumerate(g2.prims) if p_["mesh"] == pr["mesh"]]
+    rows_in_mesh = np.concatenate([np.arange(g2.prims[k]["v0"], g2.prims[k]["v0"] + g2.prims[k]["nv"])
+                                   for k in same_mesh])
     first_s = np.full(B.nw, -1, np.int64)
-    first_s[B.grp[rows_in_prim][::-1]] = rows_in_prim[::-1]
+    first_s[B.grp[rows_in_mesh][::-1]] = rows_in_mesh[::-1]
+    row_prim = np.zeros(len(B.g.P), np.int64)
+    for k, p_ in enumerate(g2.prims):
+        row_prim[p_["v0"]:p_["v0"] + p_["nv"]] = k
+
+    def row_attr(rows, attr):
+        out = np.zeros((len(rows), 3), np.float32)
+        for k in np.unique(row_prim[rows]):
+            p_ = g2.prims[int(k)]
+            sel = row_prim[rows] == k
+            if p_[attr] is None:
+                continue
+            out[sel] = g2.view(p_[attr])[rows[sel] - p_["v0"]]
+        return out
     allX, allT, allN, allUV, off = [], [], [], [], 0
     uv_cols = []
     for Xb, Tb, meta in zip(band_X, band_T, band_meta):
         n, m = meta["na"], meta["nb"]
         posl = np.zeros((len(Xb), 3), np.float32)
-        posl[:n] = g2.view(pr["pos"])[first_s[meta["la"]] - pr["v0"]]
+        posl[:n] = row_attr(first_s[meta["la"]], "pos")
         posl[n:n + m] = part_pos[pmap[first_p[meta["lb"]]]]
         posl[n + m:] = to_local(B.frame.from_rig(Xb[n + m:]))
         nr = np.zeros((len(Xb), 3))
@@ -1526,8 +1554,9 @@ def run_stitch(B, part_path, seams_path, out_path, params=None, front_axis="-Y",
             np.add.at(nr, Tb[:, k], c3)
         nr /= np.maximum(np.linalg.norm(nr, axis=1, keepdims=True), 1e-30)
         nlocal = B.frame.vec_from_rig(nr) @ pr["matrix"][:3, :3]
-        if pr["nrm"] is not None:
-            nlocal[:n] = g2.view(pr["nrm"])[first_s[meta["la"]] - pr["v0"]]
+        na_ = row_attr(first_s[meta["la"]], "nrm")
+        has_n = np.linalg.norm(na_, axis=1) > 0
+        nlocal[:n][has_n] = na_[has_n]
         nlocal[n:n + m] = pn[pmap[first_p[meta["lb"]]]]
         nlocal /= np.maximum(np.linalg.norm(nlocal, axis=1, keepdims=True), 1e-30)
         # band UV: s along the loop (arc length of the nearest rim-A point), t across
@@ -1573,7 +1602,9 @@ def run_stitch(B, part_path, seams_path, out_path, params=None, front_axis="-Y",
     imgs = {k: B.texture_image(v) for k, v in slots.items()}
     ref_img = imgs.get("baseColorTexture", next(iter(imgs.values()), None))
     ring_all = np.flatnonzero(~del_mask & np.isin(B.Fw, np.concatenate([m_["la"] for m_ in band_meta])).any(1))
-    rho = (_texel_density(B, ring_all, ref_img.shape) if ref_img is not None else 1024 / 0.1) * prm["tex_scale"]
+    ring_pi = ring_all[B.face_prim[ring_all] == pi]
+    rho = (_texel_density(B, ring_pi if len(ring_pi) else ring_all, ref_img.shape)
+           if ref_img is not None else 1024 / 0.1) * prm["tex_scale"]
     pad = int(prm["pad_px"])
     sizes, widths = [], []
     for uvc, meta in zip(uv_cols, band_meta):
@@ -1617,9 +1648,32 @@ def run_stitch(B, part_path, seams_path, out_path, params=None, front_axis="-Y",
     newmat = json.loads(json.dumps(mat))
     newmat["name"] = (mat.get("name") or "material") + "_seam"
     newmat.pop("normalTexture", None)
+    # each kept-side texel samples the material of the primitive its closest face is in
+    face_prim_hit = B.face_prim[fs]
+    slot_cache = {}
+
+    def side_a(k, C):
+        out = np.zeros((len(fs), C))
+        for q in np.unique(face_prim_hit):
+            sel = face_prim_hit == q
+            m_ = B.material(int(q))
+            info = (m_.get("pbrMetallicRoughness", {}).get(k) if k in ("baseColorTexture", "metallicRoughnessTexture")
+                    else m_.get(k))
+            if info is None:
+                img_q = imgs[k]                      # the template's own map: its mean colour
+                out[sel] = img_q.reshape(-1, img_q.shape[2])[:, :C].astype(float).mean(0)
+                continue
+            key = (int(q), k)
+            if key not in slot_cache:
+                slot_cache[key] = B.texture_image(info)
+            im_q = slot_cache[key]
+            if im_q.shape[2] < C:
+                im_q = np.concatenate([im_q, np.full(im_q.shape[:2] + (C - im_q.shape[2],), 255, im_q.dtype)], 2)
+            out[sel] = _bilinear(im_q, uv_s[sel])[:, :C]
+        return out
     for k, img in imgs.items():
         C = img.shape[2]
-        a_col = _bilinear(img, uv_s)[:, :C]
+        a_col = side_a(k, C)
         if pslots.get(k) is not None:
             pim = Image.open(io.BytesIO(G.image_bytes(G.js["textures"][pslots[k]["index"]]["source"])))
             pim = np.asarray(pim.convert("RGBA" if C == 4 else "RGB"))
@@ -1650,6 +1704,7 @@ def run_stitch(B, part_path, seams_path, out_path, params=None, front_axis="-Y",
     bidx = Tband.astype(np.uint32 if len(Pband) > 65535 else np.uint16).reshape(-1)
     js["meshes"][pr["mesh"]]["primitives"].append({"attributes": battrs, "indices": g2.add_accessor(bidx, 34963),
                                                    "mode": 4, "material": len(js["materials"]) - 1})
+    g2.drop_primitives(emptied)
     Path(out_path).parent.mkdir(parents=True, exist_ok=True)
     g2.save(str(out_path))
     t_write = time.time() - t1

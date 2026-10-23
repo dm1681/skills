@@ -249,8 +249,17 @@ def check(base, cand, front_axis="-Y", region=None, patch=None, target=None, rul
 def _patch_bytes(gb, gc, del_faces):
     """Byte-level invariants of the patch contract on the original primitives."""
     out = {"vertex_buffers": True, "indices_only_lost_patch": True, "images": True, "materials": True}
-    for pb, pc in zip(gb.prims, gc.prims):
+    # match primitives by their POSITION accessor: patches only append accessors,
+    # and a primitive the patch took whole is removed from its mesh
+    by_pos = {gc.js["meshes"][pc["mesh"]]["primitives"][pc["prim"]]["attributes"]["POSITION"]: pc for pc in gc.prims}
+    for pb in gb.prims:
         jb = gb.js["meshes"][pb["mesh"]]["primitives"][pb["prim"]]
+        pc = by_pos.get(jb["attributes"]["POSITION"])
+        if pc is None:
+            whole = np.isin(np.arange(pb["f0"], pb["f0"] + pb["nf"]), del_faces).all()
+            if not whole:
+                out["indices_only_lost_patch"] = False
+            continue
         jc = gc.js["meshes"][pc["mesh"]]["primitives"][pc["prim"]]
         if set(jb["attributes"]) != set(jc["attributes"]):
             out["vertex_buffers"] = False

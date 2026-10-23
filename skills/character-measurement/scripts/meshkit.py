@@ -213,6 +213,17 @@ class GLB:
             self.js["bufferViews"][acc["bufferView"]]["byteLength"] = len(data)
         acc["count"] = int(len(data) // np.dtype(dt).itemsize)
 
+    def drop_primitives(self, prim_entries):
+        """Remove primitives (prims entries) from their meshes, e.g. ones a patch
+        emptied. Their accessors stay in the file untouched; prims is stale after."""
+        by_mesh = {}
+        for pe in prim_entries:
+            by_mesh.setdefault(pe["mesh"], []).append(pe["prim"])
+        for m, idx in by_mesh.items():
+            prims = self.js["meshes"][m]["primitives"]
+            for i in sorted(idx, reverse=True):
+                prims.pop(i)
+
     def add_image(self, data, mime, name=None):
         im = {"bufferView": self.add_view(data), "mimeType": mime}
         if name:
