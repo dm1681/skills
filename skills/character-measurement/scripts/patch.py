@@ -22,6 +22,8 @@ while every byte outside it stays identical.
                   [--target T.npz|T.glb] [--params P.json] [--evidence STAGE_DIR]
   patch.py sweep  --base B.glb --patch PATCH.json --out DIR --evidence STAGE_DIR
                   [--params PARAMS.json] [--target T] [--config CFG] [--views ...]
+  patch.py masks  --base B.glb --candidate C.glb --patch PATCH.json --evidence STAGE_DIR
+                  --out DIR [--dilate-px 8]
 
 select  turns a recipe of face selections into PATCH.json ({"faces": [...], "chart":
         {...}}) and reports what filling it would face: components, rim loops,
@@ -36,6 +38,9 @@ fill    deletes the faces and builds the replacement as a height field over the
         own material. The original vertex buffers and images are copied byte for
         byte, and the original index buffer only loses the patch's triangles.
         Then it runs check.py's patch contract on the result.
+masks   writes the gate's --target-mask files for a patched candidate: the deleted
+        and the new faces projected through each gate camera, dilated. The gate's
+        regression check then judges only what changed outside the patch.
 sweep   fills every variant in PARAMS.json (a list of fill-param dicts, or {"grid":
         {...}}), renders each through the gate's head cameras in a resident Blender
         (clay, back-face and studio crops around the patch), runs the paired face
@@ -1385,6 +1390,64 @@ def cmd_sweep(a):
     print(json.dumps(summary, indent=2, default=str))
 
 
+def cmd_masks(a):
+    """Target masks for the gate's regression check: where a patch may change pixels."""
+    from contextlib import redirect_stdout
+    from PIL import Image, ImageDraw
+    from scipy.ndimage import binary_dilation
+    import bclient
+    out = Path(a.out)
+    out.mkdir(parents=True, exist_ok=True)
+    B = Base(a.base, a.front_axis)
+    faces = np.asarray(json.loads(Path(a.patch).read_text())["faces"], np.int64)
+    gc = mk.GLB(a.candidate)
+    n_old = len(B.g.prims)
+    new_faces = np.concatenate([np.arange(p["f0"], p["f0"] + p["nf"]) for p in gc.prims[n_old:]]) \
+        if len(gc.prims) > n_old else np.zeros(0, np.int64)
+    cams = {}
+    ev = Path(a.evidence) / "renders"
+    for side_name, prefix in (("r_head.json", "head_"), ("r_fullbody.json", "fullbody_")):
+        if not (ev / side_name).exists():
+            continue
+        side = json.loads((ev / side_name).read_text())
+        for v, cam in side["views"].items():
+            if "@" not in v:
+                cams[prefix + v] = dict(cam, view=v, res=cam.get("res", side.get("res")))
+    masks = {k: np.zeros((c["res"][1], c["res"][0]), bool) for k, c in cams.items()}
+
+    def paint(ms, F):
+        for k, cam in cams.items():
+            if not len(F):
+                continue
+            rows = np.unique(F)
+            pts = ms.project_points(rows, cam)
+            lut = dict(zip(rows.tolist(), range(len(rows))))
+            img = Image.new("L", (cam["res"][0], cam["res"][1]), 0)
+            d = ImageDraw.Draw(img)
+            for t in F:
+                p = pts[[lut[int(v)] for v in t]]
+                if np.isfinite(p).all():
+                    d.polygon([tuple(q) for q in p], fill=255)
+            masks[k] |= np.asarray(img) > 0
+    with redirect_stdout(sys.stderr):
+        srv = bclient.Server(a.blender, log=str(out / "server.log"))
+    try:
+        paint(bclient.MeshSession(srv, a.base, a.front_axis, workdir=out / "s_base"), B.F[faces])
+        paint(bclient.MeshSession(srv, a.candidate, a.front_axis, workdir=out / "s_cand"), gc.F[new_faces])
+    finally:
+        srv.close()
+    r = int(a.dilate_px)
+    yy, xx = np.mgrid[-r:r + 1, -r:r + 1]
+    args, rep = [], {}
+    for k, m in masks.items():
+        m = binary_dilation(m, structure=(xx * xx + yy * yy) <= r * r) if r > 0 else m
+        p = out / f"mask_{k}.png"
+        Image.fromarray((m * 255).astype(np.uint8)).save(p)
+        rep[k] = {"mask": str(p), "pixels": int(m.sum())}
+        args += ["--target-mask", f"{k}={p}"]
+    print(json.dumps({"masks": rep, "gate_args": args}, indent=2))
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -1419,8 +1482,17 @@ def main():
     w.add_argument("--full-frame", action="store_true")
     w.add_argument("--face-threshold", type=float, default=0.0015)
     w.add_argument("--blender")
+    k = sub.add_parser("masks")
+    k.add_argument("--base", required=True)
+    k.add_argument("--candidate", required=True)
+    k.add_argument("--patch", required=True)
+    k.add_argument("--evidence", required=True, help="the gate evidence the candidate is compared with")
+    k.add_argument("--out", required=True)
+    k.add_argument("--dilate-px", type=int, default=8)
+    k.add_argument("--front-axis", default="-Y", choices=tuple(mk.FRONT_ROT))
+    k.add_argument("--blender")
     a = ap.parse_args()
-    {"select": cmd_select, "fill": cmd_fill, "sweep": cmd_sweep}[a.cmd](a)
+    {"select": cmd_select, "fill": cmd_fill, "sweep": cmd_sweep, "masks": cmd_masks}[a.cmd](a)
 
 
 if __name__ == "__main__":

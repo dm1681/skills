@@ -24,12 +24,13 @@ object per line; replies with one JSON line. Commands:
       camera (a ray from the camera reaches them first).
   {"cmd": "project", "rows": NPY, "camera": SHOT, "res": [W, H]}
       Pixel bounding box [x0, y0, x1, y1] of these rows in that camera.
+  {"cmd": "project_points", "rows": NPY, "camera": SHOT, "res": [W, H], "out": NPY}
+      Pixel coordinates (x, y) of every row, saved as an (N, 2) array.
   {"cmd": "quit"}
 
 Errors come back as {"error": "..."} and the server keeps running.
 """
 import json
-import math
 import os
 import socket
 import sys
@@ -268,7 +269,23 @@ def cmd_project(m):
     return {"box": [min(xs), min(ys), max(xs), max(ys)]}
 
 
-COMMANDS = {"project": cmd_project, "load": cmd_load, "set": cmd_set, "reset": cmd_reset, "render": cmd_render,
+def cmd_project_points(m):
+    """Pixel coordinates of these vertex rows (vectorised, for masks)."""
+    rows = np.load(m["rows"], allow_pickle=False).astype(np.int64)
+    sc = bpy.context.scene
+    res = m.get("res") or m["camera"].get("res") or [1024, 1024]
+    sc.render.resolution_x, sc.render.resolution_y = res
+    _place(m["camera"])
+    bpy.context.view_layer.update()
+    me = S["ob"].data
+    co = np.empty(len(me.vertices) * 3)
+    me.vertices.foreach_get("co", co)
+    x, y = S["rig"].project(co.reshape(-1, 3)[rows], res)
+    np.save(m["out"], np.c_[x, y])
+    return {"points": int(len(rows))}
+
+
+COMMANDS = {"project_points": cmd_project_points, "project": cmd_project, "load": cmd_load, "set": cmd_set, "reset": cmd_reset, "render": cmd_render,
             "visible": cmd_visible, "dump": cmd_dump}
 
 

@@ -110,6 +110,18 @@ class MeshSession:
     def render(self, shots):
         return self.s.call(cmd="render", shots=shots)
 
+    def project_points(self, rows, camera, res=None):
+        """(N, 2) pixel coordinates of GLB rows (rows Blender dropped come back NaN)."""
+        np = self.np
+        rows = np.asarray(rows)
+        ok = np.isin(rows, self.ref)
+        np.save(self.dir / "pprow.npy", np.searchsorted(self.ref, rows[ok]))
+        self.s.call(cmd="project_points", rows=str(self.dir / "pprow.npy"), camera=camera,
+                    res=res or camera.get("res"), out=str(self.dir / "pp.npy"))
+        out = np.full((len(rows), 2), np.nan)
+        out[ok] = np.load(self.dir / "pp.npy")
+        return out
+
     def project(self, rows, camera, res=None):
         np = self.np
         rows = np.asarray(rows)

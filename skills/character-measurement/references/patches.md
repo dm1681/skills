@@ -33,7 +33,12 @@ vertex-only sweep ([sweeps.md](sweeps.md)) for everything else.
    when one variant passes the contract with fewer visible back-face pixels and a
    face screen of `SAME` or `BETTER`.
 4. **Gate** the chosen GLB as a new run, with `--prev` set to the evidence it
-   started from.
+   started from. `patch.py masks --base B.glb --candidate C.glb --patch P.json
+   --evidence PREV_STAGE_DIR --out DIR` prints the `--target-mask` arguments. They
+   cover the old and new patch faces in every gate shot, so the regression report
+   shows what changed outside the patch. The regression verdict itself comes from
+   face-likeness drops beyond the two runs' noise. A defect beside the eyes
+   changes what the face models see, so expect it to move.
 
 ## Choosing the fill
 
@@ -117,6 +122,10 @@ angle of 4-6 degrees, every face facing out, and no new creases.
   triangulation with the kept faces around the rim. When those are crumpled, it
   copies the crumple: in the test it left more than twice the visible back faces
   of the minimum-area start. It is off by default.
+- **Texture under an overhang.** `transfer` casts rays from `ray_out_mm` above
+  the new surface. Under a hair lock, rays from 8 mm out can hit the lock and
+  paint hair colour onto the new skin. Sweep `ray_out_mm` 2-8 and look at the
+  studio crops.
 - **Rim normals.** Rim rows keep the kept side's stored normals, so shading has
   no seam. Those normals were computed with the deleted faces, so `blend` eases
   the interior into them over `normal_feather_mm`.
