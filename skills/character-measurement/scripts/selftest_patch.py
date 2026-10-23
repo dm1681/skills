@@ -10,7 +10,10 @@ Builds a closed, UV-mapped sphere GLB with a sharp spike on its front, selects
 the spike with a recipe, fills it in chart and in disk mode, and asserts that
 every fill passes check.py's patch contract (outside bytes identical, no new
 open edges, no new slivers or creases), removes the spike, and writes a second
-primitive with its own material and texture. Exits non-zero on any failure.
+primitive with its own material and texture. Then stitches a differently
+tessellated, differently textured sphere's front onto a plain sphere through a
+seam plane and asserts the result is closed and passes the same contract.
+Exits non-zero on any failure.
 """
 import argparse
 import io
@@ -30,15 +33,15 @@ import meshkit as mk  # noqa: E402
 import patch  # noqa: E402
 
 
-def sphere_glb(path, n_lat=60, n_lon=120, spike=True):
-    """A UV sphere (glTF space, y up, facing +Z... rotated so the spike faces -Z,
-    the rig's front after the -Y front axis mapping) with a texture."""
+def sphere_glb(path, n_lat=60, n_lon=120, spike=True, radius=0.1, tint=(0, 0, 0)):
+    """A textured UV sphere about (0, 1.6, 0) in glTF space; glTF +Z is the rig's
+    front (-Y) under the -Y front axis, where the optional spike sits."""
     lat = np.linspace(0, np.pi, n_lat + 1)
     lon = np.linspace(0, 2 * np.pi, n_lon + 1)
     P, UV = [], []
     for i, a in enumerate(lat):
         for j, b in enumerate(lon):
-            r = 0.1
+            r = radius
             x, y, z = r * np.sin(a) * np.cos(b), r * np.cos(a), r * np.sin(a) * np.sin(b)
             P.append((x, y + 1.6, z))
             UV.append((j / n_lon, i / n_lat))
@@ -66,9 +69,9 @@ def sphere_glb(path, n_lat=60, n_lon=120, spike=True):
     N /= np.linalg.norm(N, axis=1, keepdims=True)
     img = np.zeros((128, 256, 3), np.uint8)
     yy, xx = np.mgrid[0:128, 0:256]
-    img[..., 0] = 120 + (xx // 16 % 2) * 60
-    img[..., 1] = 100 + (yy // 16 % 2) * 60
-    img[..., 2] = 180
+    img[..., 0] = 120 + (xx // 16 % 2) * 60 + tint[0]
+    img[..., 1] = 100 + (yy // 16 % 2) * 60 + tint[1]
+    img[..., 2] = 180 + tint[2]
     buf = io.BytesIO()
     Image.fromarray(img).save(buf, format="PNG")
     png = buf.getvalue()
@@ -156,6 +159,24 @@ def main():
         expect(h_new < spike_h - 5, f"{mode}: spike removed (peak {spike_h:.1f} -> {h_new:.1f} mm from the axis)")
         r = chk.check(str(base), str(out), patch=str(d / "patch.json"))
         expect(r["verdict"] == "PASS", f"{mode}: standalone check.py agrees")
+    # stitch: the front of a finer, tinted sphere onto a plain one
+    plain, part = d / "sphere_plain.glb", d / "sphere_part.glb"
+    sphere_glb(plain, n_lat=200, n_lon=400, spike=False)
+    sphere_glb(part, n_lat=150, n_lon=300, spike=False, radius=0.1004, tint=(60, -40, -60))
+    Bp = patch.Base(str(plain))
+    c = Bp.frame.to_rig(np.array([[0.0, 1.6, 0.0]]))[0]
+    Rr = float(np.median(np.linalg.norm(Bp.V - c, axis=1)))
+    (d / "seams.json").write_text(json.dumps({"planes": [{"point": (c + [0, -0.5 * Rr, 0]).tolist(),
+                                                           "normal": [0, -1, 0]}]}))
+    out = d / "stitched.glb"
+    rep = patch.run_stitch(Bp, part, d / "seams.json", out, {"gap_mm": 40, "reach_mm": 200})
+    v = rep["check"]
+    expect(v["verdict"] == "PASS", "stitch: check.py patch contract PASS")
+    expect(v["boundary_delta"]["value"] == 0, "stitch: closed (no open edges)")
+    expect(v["bytes_outside_identical"]["verdict"] == "PASS", "stitch: outside bytes identical")
+    g = mk.GLB(str(out))
+    expect(len(g.prims) == 3 and len(g.js["materials"]) == 3, "stitch: scaffold, part and seam primitives")
+    expect(len(rep["bands"]) == 1, "stitch: one band")
     print(f"\n{len(failures)} failure(s); files in {d}")
     sys.exit(1 if failures else 0)
 

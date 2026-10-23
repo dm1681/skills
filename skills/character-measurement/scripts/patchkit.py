@@ -154,6 +154,13 @@ def rim_loops(Fw, patch):
                                  "kept_faces": int(len(k_idx)), "patch_faces": int(len(p_idx))})
             for j in k_idx:
                 rim_dir.append((int(e[j, 0]), int(e[j, 1])))
+    loops, more = _chain(rim_dir)
+    return loops, problems + more
+
+
+def _chain(rim_dir):
+    """Chain directed rim edges into loops; pinches and dead ends become problems."""
+    problems = []
     nxt = {}
     pinches = set()
     for a, b in rim_dir:
@@ -183,6 +190,17 @@ def rim_loops(Fw, patch):
             else:
                 problems.append({"open_rim_at": int(b)})
     return loops, problems
+
+
+def boundary_loops(Fw):
+    """Open boundary loops of a welded face set (edges with exactly one face),
+    each ordered so its face lies on the left of every step, like rim_loops."""
+    e = np.concatenate([Fw[:, [0, 1]], Fw[:, [1, 2]], Fw[:, [2, 0]]])
+    nv = int(Fw.max()) + 1
+    key = np.minimum(e[:, 0], e[:, 1]) * nv + np.maximum(e[:, 0], e[:, 1])
+    _, inv, cnt = np.unique(key, return_inverse=True, return_counts=True)
+    one = cnt[inv.ravel()] == 1
+    return _chain([(int(a), int(b)) for a, b in e[one]])
 
 
 # ------------------------------------------------------------- 2D predicates
@@ -737,11 +755,14 @@ class Mesh3:
     """A small mutable 3D triangle mesh for hole filling: centroid splits and
     edge flips, never across a constrained edge."""
 
-    def __init__(self, X, T, constrained):
+    def __init__(self, X, T, constrained, rim_id=None):
         self.X = [np.asarray(x, float) for x in X]
         self.sig = [0.0] * len(self.X)
         self.t, self.alive, self.de = [], [], {}
         self.cons = set(constrained)
+        # with rim ids (a band between rims), never make an edge between two
+        # vertices of the same rim: such a chord lies flat along the rim
+        self.rim_id = None if rim_id is None else [int(r) for r in rim_id] + [-1] * (len(self.X) - len(rim_id))
         for a, b, c in T:
             self._add(int(a), int(b), int(c))
 
@@ -775,6 +796,8 @@ class Mesh3:
             return False
         p, q = self._third(ta, a, b), self._third(tb, a, b)
         if p == q or (p, q) in self.de or (q, p) in self.de:
+            return False
+        if self.rim_id is not None and self.rim_id[p] >= 0 and self.rim_id[p] == self.rim_id[q]:
             return False
         if self._angle(p, a, b) + self._angle(q, a, b) <= np.pi + 1e-9:
             return False
@@ -822,6 +845,8 @@ class Mesh3:
                 k = len(self.X)
                 self.X.append(cen)
                 self.sig.append(sc)
+                if self.rim_id is not None:
+                    self.rim_id.append(-1)
                 self._kill(i)
                 self._add(a, b, k)
                 self._add(b, c, k)
@@ -969,7 +994,7 @@ def fair_positions(X, T, known, rows, iters=2, target_fn=None, blend=None):
     return X
 
 
-def improve_mesh(X, T, nfix, constrained, rounds=4, step=0.5, min_len=None):
+def improve_mesh(X, T, nfix, constrained, rounds=4, step=0.5, min_len=None, rim_id=None):
     """Triangle quality on a faired fill, the first nfix vertices (the rim) fixed:
     collapse edges far shorter than the typical edge, 3D Delaunay flips (never
     across a constrained edge), then tangential smoothing -- each free vertex moves
@@ -979,7 +1004,7 @@ def improve_mesh(X, T, nfix, constrained, rounds=4, step=0.5, min_len=None):
     X = np.asarray(X, float).copy()
     fixed = set(range(nfix))
     for _ in range(rounds):
-        m = Mesh3(X, T, constrained)
+        m = Mesh3(X, T, constrained, rim_id)
         if min_len is None:
             E = np.r_[T[:, [0, 1]], T[:, [1, 2]], T[:, [2, 0]]]
             ml = 0.3 * float(np.median(np.linalg.norm(X[E[:, 0]] - X[E[:, 1]], axis=1)))
@@ -1013,7 +1038,7 @@ def improve_mesh(X, T, nfix, constrained, rounds=4, step=0.5, min_len=None):
             undo = np.unique(T[bad])
             Xn[undo] = X[undo]
         X = Xn
-    m = Mesh3(X, T, constrained)
+    m = Mesh3(X, T, constrained, rim_id)
     m.relax()
     X, T = m.arrays()
     used = np.zeros(len(X), bool)
@@ -1022,6 +1047,156 @@ def improve_mesh(X, T, nfix, constrained, rounds=4, step=0.5, min_len=None):
     remap = -np.ones(len(X), np.int64)
     remap[used] = np.arange(int(used.sum()))
     return X[used], remap[T]
+
+
+def _loop_progress(X, axis, c):
+    """Unwrapped turn (0 at the first point, about 1 after a full loop) of a
+    closed loop of points around an axis through c."""
+    u = np.cross(axis, [1.0, 0.0, 0.0])
+    if np.linalg.norm(u) < 1e-6:
+        u = np.cross(axis, [0.0, 1.0, 0.0])
+    u /= np.linalg.norm(u)
+    v = np.cross(axis, u)
+    r = X - c
+    th = np.unwrap(np.arctan2(r @ v, r @ u))
+    return (th - th[0]) / (2 * np.pi)
+
+
+def zipper(A, Bp):
+    """Triangle strip between two closed loops of points that run the same way
+    (A in rim order, Bp the other rim reversed); indices: A is 0..n-1, Bp is
+    n..n+m-1. A triangle is (b, a', a) where A advances and (b, b', a) where Bp
+    advances, so both loops' rim edges appear in the band reversed. The march
+    follows each loop's turn around their common axis, so jagged (staircase)
+    rims do not fold the strip."""
+    n, m = len(A), len(Bp)
+    k0 = int(np.argmin(np.linalg.norm(Bp - A[0], axis=1)))
+    order = np.r_[np.arange(k0, m), np.arange(0, k0)]
+    B = Bp[order]
+    c = np.r_[A, B].mean(0)
+    # the loops' axis: the normal of A's best-fit plane, signed by A's turning
+    _, _, vt = np.linalg.svd(A - A.mean(0), full_matrices=False)
+    axis = vt[2]
+    if np.cross(A - c, np.roll(A, -1, 0) - c).sum(0) @ axis < 0:
+        axis = -axis
+    tA = np.r_[_loop_progress(A, axis, c), 1.0]
+    tB = np.r_[_loop_progress(B, axis, c), 1.0]
+    i = j = 0
+    T = []
+    while i < n or j < m:
+        ai, ai1 = i % n, (i + 1) % n
+        bj, bj1 = j % m, (j + 1) % m
+        if i >= n:
+            adv_a = False
+        elif j >= m:
+            adv_a = True
+        else:
+            # advance the side that is behind around the loop
+            adv_a = tA[i + 1] <= tB[j + 1]
+        if adv_a:
+            T.append((n + order[bj], ai1, ai))
+            i += 1
+        else:
+            T.append((n + order[bj], n + order[bj1], ai))
+            j += 1
+    return np.array(T, np.int64)
+
+
+def cut_by_planes(V, F, attrs, planes, offset, snap=None):
+    """Keep the part of triangle mesh (V, F) on the inner side of every plane
+    (point, unit normal), shifted inward by `offset`: triangles crossing a plane
+    are split exactly, so the cut edge lies on the plane. Vertices within `snap`
+    of a plane are first moved onto it (default: a quarter of the median edge),
+    so no sliver is left beside an old vertex. attrs: per-vertex arrays (UVs,
+    world positions) interpolated like V. Returns (V, F, attrs)."""
+    V = np.asarray(V, float).copy()
+    attrs = [np.asarray(a, float).copy() for a in attrs]
+    F = np.asarray(F, np.int64)
+    if snap is None:
+        e = np.linalg.norm(V[F[:, 0]] - V[F[:, 1]], axis=1)
+        snap = 0.25 * float(np.median(e))
+    for p, nrm in planes:
+        d = (V - p) @ nrm - offset
+        near = np.abs(d) < snap
+        if near.any():
+            # slide snapped vertices onto the plane; attrs follow the same move
+            # proportionally along the vertex's own normal-free offset
+            V[near] -= d[near, None] * nrm
+            d[near] = 0.0
+        sgn = np.sign(d)                       # +1 inside, 0 on the plane, -1 outside
+        fs = sgn[F]
+        keep_all = (fs >= 0).all(1) & (fs > 0).any(1)
+        drop_all = (fs <= 0).all(1)
+        cross = ~keep_all & ~drop_all
+        newV, newA, edge_pt = [], [[] for _ in attrs], {}
+        nv0 = len(V)
+
+        def ept(a, b):
+            key = (min(a, b), max(a, b))
+            if key not in edge_pt:
+                t = d[a] / (d[a] - d[b])
+                newV.append(V[a] + t * (V[b] - V[a]))
+                for k, A in enumerate(attrs):
+                    newA[k].append(A[a] + t * (A[b] - A[a]))
+                edge_pt[key] = nv0 + len(newV) - 1
+            return edge_pt[key]
+        out = [F[keep_all]]
+        tris = []
+        for f in np.flatnonzero(cross):
+            c3 = [int(x) for x in F[f]]
+            s3 = [sgn[x] for x in c3]
+            # rotate so the corners read (pivot, next, next-next) with a fixed pattern
+            for _ in range(3):
+                if s3.count(1) == 1 and s3[0] == 1:
+                    break
+                if s3.count(1) == 2 and s3[0] != 1:
+                    break
+                c3, s3 = c3[1:] + c3[:1], s3[1:] + s3[:1]
+            a, b, c = c3
+            sa, sb, sc = s3
+            if s3.count(1) == 1:          # a inside; b, c outside or on the plane
+                pb = b if sb == 0 else ept(a, b)
+                pc = c if sc == 0 else ept(a, c)
+                tris.append((a, pb, pc))
+            else:                          # b, c inside; a outside or on the plane
+                if sa == 0:
+                    tris.append((a, b, c))
+                else:
+                    pab, pac = ept(a, b), ept(a, c)
+                    tris.append((pab, b, c))
+                    tris.append((pab, c, pac))
+        if tris:
+            out.append(np.array(tris, np.int64))
+        F = np.concatenate(out)
+        if newV:
+            V = np.r_[V, np.array(newV)]
+            attrs = [np.r_[A, np.array(nA)] for A, nA in zip(attrs, newA)]
+        used = np.unique(F)
+        remap = -np.ones(len(V), np.int64)
+        remap[used] = np.arange(len(used))
+        V, F = V[used], remap[F]
+        attrs = [A[used] for A in attrs]
+    return V, F, attrs
+
+
+def bridge_loops(XA, XB, sigma_scale=1.0):
+    """A band between two rim loops, each in its own rim order (its kept faces on
+    the left of every step). Returns (X, T): the first len(XA) points are XA, the
+    next len(XB) are XB, then the interior added by refinement."""
+    n, m = len(XA), len(XB)
+    T0 = zipper(XA, XB[::-1])
+    # the zipper indexed the reversed XB; map back to XB's own order
+    remap = np.r_[np.arange(n), n + (m - 1 - np.arange(m))]
+    T0 = remap[T0]
+    cons = {(min(i, (i + 1) % n), max(i, (i + 1) % n)) for i in range(n)}
+    cons |= {(n + min(j, (j + 1) % m), n + max(j, (j + 1) % m)) for j in range(m)}
+    mesh = Mesh3(np.r_[XA, XB], T0, cons, rim_id=np.r_[np.zeros(n), np.ones(m)])
+    LA = np.linalg.norm(np.roll(XA, -1, 0) - XA, axis=1)
+    LB = np.linalg.norm(np.roll(XB, -1, 0) - XB, axis=1)
+    mesh.sig = list(np.r_[0.5 * (LA + np.roll(LA, 1)), 0.5 * (LB + np.roll(LB, 1))] / max(sigma_scale, 1e-3))
+    mesh.relax()
+    mesh.refine()
+    return mesh.arrays()
 
 
 def lscm(X, T, pin=None):

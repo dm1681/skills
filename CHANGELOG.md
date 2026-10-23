@@ -46,6 +46,10 @@ All notable changes to this repository are documented here. Versions follow
     this, judging openings, creases and slivers on the position-welded mesh.
   - On a real character it removed two temple shards: visible back-face pixels
     fell from 3,305 to 868, the face screen held, and the contract passed.
+  - `stitch` joins a separately generated part (a torso, an arm) onto the
+    character at seam planes. It cuts the part exactly, removes the replaced
+    region with a smoothed rim, and bridges the rims with faired, texture-blended
+    bands.
 
 
 - `--rea` and a dashboard row for [REA](https://github.com/morluto/rea), an

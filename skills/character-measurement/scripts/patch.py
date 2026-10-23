@@ -830,6 +830,37 @@ def _smooth_on_mesh(w, T, iters):
     return w
 
 
+def fair_and_improve(X, T, nfix, cons, ringT, outerX, rounds, target_fn=None, blend=None, rim_id=None):
+    """Fair the free vertices (index >= nfix) of a fill (X, T) together with the kept
+    one-ring (ringT indexes [X; outerX]), then clean the triangles (collapses, flips,
+    tangential smoothing), fair again, and clean once more lightly. The first nfix
+    points never move. Returns (X, T, ringT) with ringT re-indexed."""
+    def solve(X, T, ringT):
+        nP = len(X)
+        X_all = np.r_[X, outerX]
+        T_all = np.r_[T, ringT] if len(ringT) else T
+        known = np.zeros(len(X_all), bool)
+        known[:nfix] = True
+        known[nP:] = True
+        rows = _closed_rows(T_all, len(X_all), nP)
+        out = pk.fair_positions(X_all, T_all, known, rows, iters=3, target_fn=target_fn, blend=blend)[:nP]
+        out[:nfix] = X[:nfix]
+        return out
+    X0 = X[:nfix].copy()
+    X = solve(X, T, ringT)
+    for r, refair in ((rounds, True), (2, False)):
+        if r <= 0:
+            continue
+        n_old = len(X)
+        X, T = pk.improve_mesh(X, T, nfix, cons, rounds=r, rim_id=rim_id)
+        X[:nfix] = X0
+        if len(ringT):
+            ringT = np.where(ringT >= n_old, ringT - n_old + len(X), ringT)
+        if refair:
+            X = solve(X, T, ringT)
+    return X, T, ringT
+
+
 def _closed_rows(T, n, n_patch):
     """Patch vertices (index < n_patch) whose triangle fan is closed in T."""
     keys, _ = mk.edge_keys(T, n)
@@ -986,43 +1017,17 @@ def run_fill(B, patch_path, out_path, params=None, target_path=None, evidence=No
         for j, w in enumerate(outer):
             pos_of[int(w)] = nP + j
         ringT = np.vectorize(pos_of.get)(ringF) if len(ringF) else np.zeros((0, 3), int)
-        X_all = np.r_[X, B.Vw[outer]]
-        T_all = np.r_[T2, ringT]
-        known = np.zeros(len(X_all), bool)
-        known[:nfix] = True
-        known[nP:] = True
-        rows = _closed_rows(T_all, len(X_all), nP)
         tfn = None
         if tmode != "none":
             def tfn(Xq):
                 uvq, _ = chart.to_chart(Xq)
                 return chart.lift(uvq, target_heights(uvq))
-        blend = prm["blend_mm"] / 1000 if tfn is not None else None
-        X = pk.fair_positions(X_all, T_all, known, rows, iters=3, target_fn=tfn, blend=blend)[:nP]
-        X[:nfix] = B.Vw[rim_w]
-        # triangle quality: flips and tangential smoothing, then fair again on the
-        # better connectivity, then a light final clean-up
         cons = {(min(int(offs_l[li]) + k, int(offs_l[li]) + (k + 1) % len(l)),
                  max(int(offs_l[li]) + k, int(offs_l[li]) + (k + 1) % len(l)))
                 for li, l in enumerate(loops) for k in range(len(l))}
-        nP_old = nP
-        for rounds, refair in ((prm["improve_rounds"], True), (2, False)):
-            if rounds <= 0:
-                continue
-            X, T2 = pk.improve_mesh(X, T2, nfix, cons, rounds=rounds)
-            X[:nfix] = B.Vw[rim_w]
-            nP = len(X)
-            ringT2 = np.where(ringT >= nP_old, ringT - nP_old + nP, ringT) if len(ringT) else ringT
-            known = np.zeros(nP + len(outer), bool)
-            known[:nfix] = True
-            known[nP:] = True
-            if refair:
-                T_all = np.r_[T2, ringT2]
-                rows = _closed_rows(T_all, nP + len(outer), nP)
-                X = pk.fair_positions(np.r_[X, B.Vw[outer]], T_all, known, rows, iters=2, target_fn=tfn,
-                                      blend=blend)[:nP]
-                X[:nfix] = B.Vw[rim_w]
-            ringT, nP_old = ringT2, nP
+        X, T2, ringT = fair_and_improve(X, T2, nfix, cons, ringT, B.Vw[outer], prm["improve_rounds"],
+                                        tfn, prm["blend_mm"] / 1000 if tfn is not None else None)
+        nP = len(X)
         # UV source: a conformal flattening per filled loop
         uvsrc = np.zeros((nP, 2))
         from scipy.sparse import coo_matrix as _coo
@@ -1274,6 +1279,405 @@ def run_fill(B, patch_path, out_path, params=None, target_path=None, evidence=No
     return rep
 
 
+STITCH_DEFAULTS = {"gap_mm": 8.0, "reach_mm": 25.0, "density": 1.0, "improve_rounds": 3,
+                   "tex_scale": 1.0, "pad_px": 8, "normal_feather_mm": 3.0, "pair_max_mm": 60.0}
+
+
+def copy_material(src, mat_idx, dst):
+    """Copy a material with its textures, samplers and images from GLB src into
+    GLB dst; returns the new material index in dst."""
+    js_s, js_d = src.js, dst.js
+    mat = json.loads(json.dumps(js_s["materials"][mat_idx]))
+    tex_map = {}
+
+    def remap(info):
+        ti = info["index"]
+        if ti not in tex_map:
+            t = js_s["textures"][ti]
+            nt = {}
+            if "source" in t:
+                im = js_s["images"][t["source"]]
+                nt["source"] = dst.add_image(src.image_bytes(t["source"]), im.get("mimeType", "image/png"),
+                                             im.get("name"))
+            if "sampler" in t:
+                js_d.setdefault("samplers", []).append(json.loads(json.dumps(js_s["samplers"][t["sampler"]])))
+                nt["sampler"] = len(js_d["samplers"]) - 1
+            js_d.setdefault("textures", []).append(nt)
+            tex_map[ti] = len(js_d["textures"]) - 1
+        info["index"] = tex_map[ti]
+
+    def walk(o):
+        if isinstance(o, dict):
+            for k, v in o.items():
+                if k.endswith("Texture") and isinstance(v, dict) and "index" in v:
+                    remap(v)
+                else:
+                    walk(v)
+        elif isinstance(o, list):
+            for v in o:
+                walk(v)
+    walk(mat)
+    for ext in mat.get("extensions", {}):
+        used = js_d.setdefault("extensionsUsed", [])
+        if ext not in used:
+            used.append(ext)
+    js_d.setdefault("materials", []).append(mat)
+    return len(js_d["materials"]) - 1
+
+
+def smooth_rim(Fw, mask, max_iter=20):
+    """Grow the removed side (mask) over kept faces that stick into the hole: a
+    kept face with two or three edges on the rim is a tooth of the staircase the
+    face boundary makes, and a band bridged from a toothed rim folds there."""
+    nv = int(Fw.max()) + 1
+    e = np.concatenate([Fw[:, [0, 1]], Fw[:, [1, 2]], Fw[:, [2, 0]]])
+    key = np.minimum(e[:, 0], e[:, 1]) * nv + np.maximum(e[:, 0], e[:, 1])
+    f = np.tile(np.arange(len(Fw)), 3)
+    order = np.argsort(key, kind="stable")
+    ks, fs = key[order], f[order]
+    same = np.flatnonzero(ks[1:] == ks[:-1])
+    fa, fb = fs[same], fs[same + 1]               # face pairs sharing an edge
+    for _ in range(max_iter):
+        rim_a = ~mask[fa] & mask[fb]
+        rim_b = mask[fa] & ~mask[fb]
+        cnt = np.bincount(np.r_[fa[rim_a], fb[rim_b]], minlength=len(Fw))
+        teeth = ~mask & (cnt >= 2)
+        if not teeth.any():
+            break
+        mask = mask | teeth
+    return mask
+
+
+def _rim_fix(Fw, mask, max_iter=10):
+    """Grow the masked (removed) side over rim pinches until the rim is clean.
+    Returns (mask, loops, problems)."""
+    for _ in range(max_iter):
+        loops, probs = pk.rim_loops(Fw, mask)
+        verts = [p["pinch"] for p in probs if "pinch" in p] + [v for p in probs if "edge" in p for v in p["edge"]]
+        if not verts:
+            return mask, loops, []
+        mask = mask | np.isin(Fw, np.asarray(verts, np.int64)).any(1)
+    loops, probs = pk.rim_loops(Fw, mask)
+    return mask, loops, probs
+
+
+def run_stitch(B, part_path, seams_path, out_path, params=None, front_axis="-Y", check=True):
+    """Replace the scaffold region a registered part covers with the part, joined
+    by faired bands across a gap at each seam plane."""
+    from scipy.spatial import cKDTree
+    t0 = time.time()
+    prm = {**STITCH_DEFAULTS, **(params or {})}
+    seams = json.loads(Path(seams_path).read_text())
+    planes = [(np.asarray(p["point"], float), np.asarray(p["normal"], float) / np.linalg.norm(p["normal"]))
+              for p in seams["planes"]]
+
+    def side(Xq):
+        return np.min([(Xq - p) @ nrm for p, nrm in planes], axis=0)
+    gap = prm["gap_mm"] / 1000
+    # ---- the part: keep its side of every plane, by a half gap
+    G = mk.GLB(str(part_path))
+    if len(G.prims) != 1:
+        raise PatchError(f"the part has {len(G.prims)} primitives: join them first")
+    # cut the part exactly at the planes (moved half the gap into the part), so its
+    # rim is a clean line; the part is new content, so its faces may be split
+    Vp, Fc, (UV_cut,) = pk.cut_by_planes(B.frame.to_rig(G.P), G.F, [G.UV], planes, gap / 2)
+    # snapping moved some vertices: world positions come back from the rig frame
+    G.P, G.UV, G.F = B.frame.from_rig(Vp), UV_cut, Fc
+    grp_p, Fw_p = mk.welded(G.P, G.F)
+    keep_p = np.ones(len(G.F), bool)
+    if not keep_p.any():
+        raise PatchError("no part faces on the kept side of the seam planes")
+
+    class _P:
+        pass
+    Pb = _P()
+    Pb.Fw, Pb.nw = Fw_p, int(grp_p.max()) + 1
+    kf = np.flatnonzero(keep_p)
+    comp = face_components(Pb, kf)
+    keep_p[:] = False
+    keep_p[kf[comp == np.argmax(np.bincount(comp))]] = True
+    for _ in range(10):
+        loops_p, probs_p = pk.boundary_loops(Fw_p[keep_p])
+        verts = [p_["pinch"] for p_ in probs_p if "pinch" in p_]
+        if not probs_p or not verts:
+            break
+        keep_p &= ~np.isin(Fw_p, np.asarray(verts, np.int64)).any(1)
+    if probs_p:
+        raise PatchError(json.dumps({"error": "part rim problems", "problems": probs_p[:10]}))
+    # ---- the scaffold: delete what the part replaces, a half gap past the planes
+    cen = B.V[B.F].mean(1)
+    cand = np.flatnonzero(side(cen) > -gap / 2)
+    pv = np.unique(G.F[keep_p])
+    d, _ = cKDTree(Vp[pv]).query(cen[cand])
+    del_mask = np.zeros(len(B.F), bool)
+    del_mask[cand[d <= prm["reach_mm"] / 1000]] = True
+    del_mask = smooth_rim(B.Fw, del_mask)
+    del_mask, loops_s, probs_s = _rim_fix(B.Fw, del_mask)
+    if probs_s:
+        raise PatchError(json.dumps({"error": "scaffold rim problems", "problems": probs_s[:10]}))
+    faces = np.flatnonzero(del_mask)
+    prims = np.unique(B.face_prim[faces])
+    if len(prims) != 1:
+        raise PatchError(f"the replaced region spans scaffold primitives {prims.tolist()}")
+    pi = int(prims[0])
+    # ---- pair each scaffold rim with the part rim it meets
+    VpW = np.zeros((Pb.nw, 3))
+    VpW[grp_p] = Vp
+    cs = [B.Vw[np.asarray(l)].mean(0) for l in loops_s]
+    cp = [VpW[np.asarray(l)].mean(0) for l in loops_p]
+    pairs, used = [], set()
+    for i, c in enumerate(cs):
+        dist = [np.linalg.norm(c - q) if j not in used else np.inf for j, q in enumerate(cp)]
+        j = int(np.argmin(dist)) if dist else -1
+        if j < 0 or dist[j] > prm["pair_max_mm"] / 1000:
+            raise PatchError(json.dumps({"error": "a scaffold rim has no part rim to meet",
+                                         "scaffold_loop": i, "centroid": np.round(c, 4).tolist(),
+                                         "nearest_mm": None if j < 0 else round(float(dist[j] * 1000), 1)}))
+        used.add(j)
+        pairs.append((i, j))
+    if len(used) != len(loops_p):
+        left = [j for j in range(len(loops_p)) if j not in used]
+        raise PatchError(json.dumps({"error": "part rims with no scaffold rim", "part_loops": left,
+                                     "centroids": [np.round(cp[j], 4).tolist() for j in left]}))
+    t_cut = time.time() - t0
+    # ---- bands
+    t1 = time.time()
+    fn_s, _ = mk.face_normals(B.V, B.F)
+    band_X, band_T, band_meta = [], [], []
+    for i, j in pairs:
+        la, lb = np.asarray(loops_s[i]), np.asarray(loops_p[j])
+        Xb, Tb = pk.bridge_loops(B.Vw[la], VpW[lb], sigma_scale=prm["density"])
+        n, m = len(la), len(lb)
+        # one-rings on both sides for the fairing
+        ring_s = np.flatnonzero(~del_mask & np.isin(B.Fw, la).any(1))
+        ring_p = np.flatnonzero(keep_p & np.isin(Fw_p, lb).any(1))
+        pos = {("s", int(w)): k for k, w in enumerate(la)}
+        pos.update({("p", int(w)): n + k for k, w in enumerate(lb)})
+        outer, ringT = [], []
+        for tag, Fw_x, rf, Vx in (("s", B.Fw, ring_s, B.Vw), ("p", Fw_p, ring_p, VpW)):
+            for f in rf:
+                tri = []
+                for w in Fw_x[f]:
+                    key = (tag, int(w))
+                    if key not in pos:
+                        pos[key] = ("o", len(outer))
+                        outer.append(Vx[int(w)])
+                    tri.append(pos[key])
+                ringT.append(tri)
+        nb = len(Xb)
+        ringT = np.array([[t if isinstance(t, (int, np.integer)) else nb + t[1] for t in tri] for tri in ringT],
+                         np.int64) if ringT else np.zeros((0, 3), np.int64)
+        cons = {(min(k, (k + 1) % n), max(k, (k + 1) % n)) for k in range(n)}
+        cons |= {(n + min(k, (k + 1) % m), n + max(k, (k + 1) % m)) for k in range(m)}
+        Xb, Tb, _ = fair_and_improve(Xb, Tb, n + m, cons, ringT, np.asarray(outer).reshape(-1, 3),
+                                     prm["improve_rounds"], rim_id=np.r_[np.zeros(n), np.ones(m)])
+        band_X.append(Xb)
+        band_T.append(Tb)
+        band_meta.append({"scaffold_loop": i, "part_loop": j, "na": n, "nb": m, "la": la, "lb": lb})
+    t_band = time.time() - t1
+    # ---- write
+    t1 = time.time()
+    g2 = mk.GLB(B.path)
+    pr = g2.prims[pi]
+    loc = B.F[pr["f0"]:pr["f0"] + pr["nf"]] - pr["v0"]
+    g2.set_indices(pr, loc[~del_mask[pr["f0"]:pr["f0"] + pr["nf"]]])
+    Minv = np.linalg.inv(pr["matrix"])
+    to_local = lambda Pw: (Pw @ Minv[:3, :3].T + Minv[:3, 3]).astype(np.float32)  # noqa: E731
+    js = g2.js
+    # the part, re-indexed to its kept rows, in the scaffold's local frame
+    prow = np.unique(G.F[keep_p])
+    pmap = -np.ones(len(G.P), np.int64)
+    pmap[prow] = np.arange(len(prow))
+    part_pos = to_local(G.P[prow])
+    Fp = pmap[G.F[keep_p]]
+    pn = np.zeros((len(prow), 3))
+    cpn = np.cross(part_pos[Fp[:, 1]] - part_pos[Fp[:, 0]], part_pos[Fp[:, 2]] - part_pos[Fp[:, 0]])
+    for k in range(3):
+        np.add.at(pn, Fp[:, k], cpn)
+    pn /= np.maximum(np.linalg.norm(pn, axis=1, keepdims=True), 1e-30)
+    pj = G.js["meshes"][G.prims[0]["mesh"]]["primitives"][G.prims[0]["prim"]]
+    pmat = copy_material(G, pj["material"], g2) if "material" in pj else None
+    attrs = {"POSITION": g2.add_accessor(part_pos, 34962, minmax=True),
+             "NORMAL": g2.add_accessor(pn.astype(np.float32), 34962),
+             "TEXCOORD_0": g2.add_accessor(G.UV[prow].astype(np.float32), 34962)}
+    idx_dt = np.uint32 if len(prow) > 65535 else np.uint16
+    newp = {"attributes": attrs, "indices": g2.add_accessor(Fp.astype(idx_dt).reshape(-1), 34963), "mode": 4}
+    if pmat is not None:
+        newp["material"] = pmat
+    js["meshes"][pr["mesh"]]["primitives"].append(newp)
+    # first row per welded part vertex (for the band's part-side positions and normals)
+    first_p = np.full(Pb.nw, -1, np.int64)
+    first_p[grp_p[prow][::-1]] = prow[::-1]
+    # the bands: rim A rows copy the scaffold's float32 positions, rim B rows the part's
+    rows_in_prim = np.arange(pr["v0"], pr["v0"] + pr["nv"])
+    first_s = np.full(B.nw, -1, np.int64)
+    first_s[B.grp[rows_in_prim][::-1]] = rows_in_prim[::-1]
+    allX, allT, allN, allUV, off = [], [], [], [], 0
+    uv_cols = []
+    for Xb, Tb, meta in zip(band_X, band_T, band_meta):
+        n, m = meta["na"], meta["nb"]
+        posl = np.zeros((len(Xb), 3), np.float32)
+        posl[:n] = g2.view(pr["pos"])[first_s[meta["la"]] - pr["v0"]]
+        posl[n:n + m] = part_pos[pmap[first_p[meta["lb"]]]]
+        posl[n + m:] = to_local(B.frame.from_rig(Xb[n + m:]))
+        nr = np.zeros((len(Xb), 3))
+        c3 = np.cross(Xb[Tb[:, 1]] - Xb[Tb[:, 0]], Xb[Tb[:, 2]] - Xb[Tb[:, 0]])
+        for k in range(3):
+            np.add.at(nr, Tb[:, k], c3)
+        nr /= np.maximum(np.linalg.norm(nr, axis=1, keepdims=True), 1e-30)
+        nlocal = B.frame.vec_from_rig(nr) @ pr["matrix"][:3, :3]
+        if pr["nrm"] is not None:
+            nlocal[:n] = g2.view(pr["nrm"])[first_s[meta["la"]] - pr["v0"]]
+        nlocal[n:n + m] = pn[pmap[first_p[meta["lb"]]]]
+        nlocal /= np.maximum(np.linalg.norm(nlocal, axis=1, keepdims=True), 1e-30)
+        # band UV: s along the loop (arc length of the nearest rim-A point), t across
+        A_pts = Xb[:n]
+        seg = np.linalg.norm(np.roll(A_pts, -1, 0) - A_pts, axis=1)
+        sA = np.r_[0, np.cumsum(seg)[:-1]]
+        L = float(seg.sum())
+        _, ia = cKDTree(A_pts).query(Xb)
+        dA, _ = cKDTree(A_pts).query(Xb)
+        dB, _ = cKDTree(Xb[n:n + m]).query(Xb)
+        tt = dA / np.maximum(dA + dB, 1e-12)
+        ss = sA[ia]
+        meta["width_m"] = float(np.median(dA + dB))
+        # triangles across the s seam get duplicated corners with s + L
+        TT = Tb.copy()
+        Xd, Nd, Pd, Sd, Td_ = list(Xb), list(nlocal), list(posl), list(ss), list(tt)
+        for f in range(len(TT)):
+            sv = np.asarray([Sd[v] for v in TT[f]])
+            if sv.max() - sv.min() > L / 2:
+                for c in range(3):
+                    v = TT[f, c]
+                    if Sd[v] < L / 2:
+                        Xd.append(Xd[v]); Nd.append(Nd[v]); Pd.append(Pd[v])
+                        Sd.append(Sd[v] + L); Td_.append(Td_[v])
+                        TT[f, c] = len(Xd) - 1
+        allX.append(np.asarray(Xd))
+        allN.append(np.asarray(Nd))
+        allT.append(TT + off)
+        uv_cols.append(np.c_[np.asarray(Sd), np.asarray(Td_)])
+        allUV.append(np.asarray(Pd, np.float32))
+        off += len(Xd)
+    Xband = np.concatenate(allX)
+    Tband = np.concatenate(allT)
+    Nband = np.concatenate(allN).astype(np.float32)
+    Pband = np.concatenate(allUV)
+    # texture: one island per band, texel density from the scaffold around the rims
+    mat = B.material(pi)
+    pbr = mat.get("pbrMetallicRoughness", {})
+    slots = {k: v for k, v in (("baseColorTexture", pbr.get("baseColorTexture")),
+                                ("metallicRoughnessTexture", pbr.get("metallicRoughnessTexture")),
+                                ("occlusionTexture", mat.get("occlusionTexture")),
+                                ("emissiveTexture", mat.get("emissiveTexture"))) if v is not None}
+    imgs = {k: B.texture_image(v) for k, v in slots.items()}
+    ref_img = imgs.get("baseColorTexture", next(iter(imgs.values()), None))
+    ring_all = np.flatnonzero(~del_mask & np.isin(B.Fw, np.concatenate([m_["la"] for m_ in band_meta])).any(1))
+    rho = (_texel_density(B, ring_all, ref_img.shape) if ref_img is not None else 1024 / 0.1) * prm["tex_scale"]
+    pad = int(prm["pad_px"])
+    sizes, widths = [], []
+    for uvc, meta in zip(uv_cols, band_meta):
+        w_m = max(meta["width_m"], 1e-4)
+        widths.append(w_m)
+        sizes.append((int(np.ceil(uvc[:, 0].max() * rho)) + 1, int(np.ceil(w_m * rho)) + 2))
+    offs, TW, TH = _pack(sizes, pad)
+    uvpix = []
+    for (ox, oy), uvc, w_m in zip(offs, uv_cols, widths):
+        uvpix.append(np.c_[ox + uvc[:, 0] * rho, oy + uvc[:, 1] * w_m * rho])
+    uvpix = np.concatenate(uvpix)
+    UVn = (uvpix / [TW, TH]).astype(np.float32)
+    ys, xs, ts, bs = _rasterize(uvpix, Tband, TW, TH)
+    p3 = (Xband[Tband[ts]] * bs[:, :, None]).sum(1)
+    tw = (np.concatenate([u[:, 1] for u in uv_cols])[Tband[ts]] * bs).sum(1)
+    import open3d as o3d
+    src_s = ring_all
+    scn_s = _make_scene(B.V, B.F[src_s])
+    ans_s = scn_s.compute_closest_points(o3d.core.Tensor(p3.astype(np.float32)))
+    fs = src_s[ans_s["primitive_ids"].numpy().astype(np.int64)]
+    ws = ans_s["primitive_uvs"].numpy()
+    uv_s = (B.g.UV[B.F[fs, 0]] * (1 - ws[:, 0] - ws[:, 1])[:, None] + B.g.UV[B.F[fs, 1]] * ws[:, :1]
+            + B.g.UV[B.F[fs, 2]] * ws[:, 1:2])
+    ring_pf = np.flatnonzero(keep_p & np.isin(Fw_p, np.concatenate([m_["lb"] for m_ in band_meta])).any(1))
+    scn_p = _make_scene(Vp, G.F[ring_pf])
+    ans_p = scn_p.compute_closest_points(o3d.core.Tensor(p3.astype(np.float32)))
+    fpp = ring_pf[ans_p["primitive_ids"].numpy().astype(np.int64)]
+    wp = ans_p["primitive_uvs"].numpy()
+    uv_p = (G.UV[G.F[fpp, 0]] * (1 - wp[:, 0] - wp[:, 1])[:, None] + G.UV[G.F[fpp, 1]] * wp[:, :1]
+            + G.UV[G.F[fpp, 2]] * wp[:, 1:2])
+    pmat_js = G.js["materials"][pj["material"]] if "material" in pj else {}
+    ppbr = pmat_js.get("pbrMetallicRoughness", {})
+    pslots = {"baseColorTexture": ppbr.get("baseColorTexture"),
+              "metallicRoughnessTexture": ppbr.get("metallicRoughnessTexture"),
+              "occlusionTexture": pmat_js.get("occlusionTexture"), "emissiveTexture": pmat_js.get("emissiveTexture")}
+    w = np.clip(tw, 0, 1)
+    w = w * w * (3 - 2 * w)
+    covered = np.zeros((TH, TW), bool)
+    covered[ys, xs] = True
+    from PIL import Image
+    newmat = json.loads(json.dumps(mat))
+    newmat["name"] = (mat.get("name") or "material") + "_seam"
+    newmat.pop("normalTexture", None)
+    for k, img in imgs.items():
+        C = img.shape[2]
+        a_col = _bilinear(img, uv_s)[:, :C]
+        if pslots.get(k) is not None:
+            pim = Image.open(io.BytesIO(G.image_bytes(G.js["textures"][pslots[k]["index"]]["source"])))
+            pim = np.asarray(pim.convert("RGBA" if C == 4 else "RGB"))
+            b_col = _bilinear(pim, uv_p)[:, :C]
+        else:
+            b_col = a_col
+        out = np.zeros((TH, TW, C))
+        out[ys, xs] = (1 - w)[:, None] * a_col + w[:, None] * b_col
+        out = _dilate(out, covered, pad)
+        buf = io.BytesIO()
+        Image.fromarray(np.clip(np.rint(out), 0, 255).astype(np.uint8)).save(buf, format="PNG")
+        old = slots[k]
+        im_i = g2.add_image(buf.getvalue(), "image/png", k + "_seam.png")
+        tex = {"source": im_i}
+        if "sampler" in js["textures"][old["index"]]:
+            tex["sampler"] = js["textures"][old["index"]]["sampler"]
+        js["textures"].append(tex)
+        info_ = {kk: vv for kk, vv in old.items() if kk not in ("index", "texCoord")}
+        info_["index"] = len(js["textures"]) - 1
+        if k in ("baseColorTexture", "metallicRoughnessTexture"):
+            newmat["pbrMetallicRoughness"][k] = info_
+        else:
+            newmat[k] = info_
+    js["materials"].append(newmat)
+    battrs = {"POSITION": g2.add_accessor(Pband, 34962, minmax=True),
+              "NORMAL": g2.add_accessor(Nband, 34962),
+              "TEXCOORD_0": g2.add_accessor(UVn, 34962)}
+    bidx = Tband.astype(np.uint32 if len(Pband) > 65535 else np.uint16).reshape(-1)
+    js["meshes"][pr["mesh"]]["primitives"].append({"attributes": battrs, "indices": g2.add_accessor(bidx, 34963),
+                                                   "mode": 4, "material": len(js["materials"]) - 1})
+    Path(out_path).parent.mkdir(parents=True, exist_ok=True)
+    g2.save(str(out_path))
+    t_write = time.time() - t1
+    patch_json = Path(str(out_path) + ".patch.json")
+    patch_json.write_text(json.dumps({"faces": faces.tolist()}))
+    rep = {"out": str(out_path), "part": str(part_path), "seams": str(seams_path), "params": prm,
+           "replaced_faces": int(len(faces)), "part_faces": int(keep_p.sum()),
+           "bands": [{"scaffold_rim": len(m_["la"]), "part_rim": len(m_["lb"])} for m_ in band_meta],
+           "band_triangles": int(len(Tband)), "texture": {"size": [TW, TH], "texels_per_mm": round(rho / 1000, 3)},
+           "patch": str(patch_json)}
+    ang = mk.min_angles_deg(Xband, Tband)
+    rep["band_min_angle_deg_p0_p1_p5"] = [round(float(x), 2) for x in np.percentile(ang, [0, 1, 5])]
+    if check:
+        import check as chk
+        v = chk.check(B.path, str(out_path), front_axis, patch=str(patch_json))
+        rep["check"] = {"verdict": v["verdict"], **v["checks"]}
+    rep["timing_s"] = {"cut": round(t_cut, 2), "bands": round(t_band, 2), "write": round(t_write, 2),
+                       "total": round(time.time() - t0, 2)}
+    Path(str(out_path) + ".json").write_text(json.dumps(rep, indent=2, default=str))
+    return rep
+
+
+def cmd_stitch(a):
+    prm = json.loads(Path(a.params).read_text()) if a.params else {}
+    rep = run_stitch(Base(a.base, a.front_axis), a.part, a.seams, a.out, prm, a.front_axis)
+    print(json.dumps(rep, indent=2, default=str))
+
+
 def cmd_sweep(a):
     """Fill every parameter variant, render each through the gate's head cameras
     (clay, back-face and studio crops around the patch), screen the face, rank."""
@@ -1491,8 +1895,16 @@ def main():
     k.add_argument("--dilate-px", type=int, default=8)
     k.add_argument("--front-axis", default="-Y", choices=tuple(mk.FRONT_ROT))
     k.add_argument("--blender")
+    t = sub.add_parser("stitch")
+    t.add_argument("--base", required=True, help="the scaffold: the whole character")
+    t.add_argument("--part", required=True, help="a part registered into the scaffold's glTF space")
+    t.add_argument("--seams", required=True, help='{"planes": [{"point": [..], "normal": [..]}]}, rig frame')
+    t.add_argument("--out", required=True)
+    t.add_argument("--params")
+    t.add_argument("--front-axis", default="-Y", choices=tuple(mk.FRONT_ROT))
     a = ap.parse_args()
-    {"select": cmd_select, "fill": cmd_fill, "sweep": cmd_sweep, "masks": cmd_masks}[a.cmd](a)
+    {"select": cmd_select, "fill": cmd_fill, "sweep": cmd_sweep, "masks": cmd_masks,
+     "stitch": cmd_stitch}[a.cmd](a)
 
 
 if __name__ == "__main__":

@@ -88,7 +88,7 @@ inline metadata. Every command prints one JSON object to stdout.
 | `sweep.py` | Shape work: one parameterised edit, many variants per call; render-free checks, gate-camera region crops, visible back faces and a paired face screen, then one contact sheet. |
 | `check.py` | Render-free pass lines for an edit against its base (moves outside the region, new flips, slivers, creases, holes, self-intersections, target distance). |
 | `face_screen.py` | Seconds-scale stand-in for the gate's face check: footprint test, then paired tier-1 scores. |
-| `patch.py` | Topology repair under the patch contract: `select` declares the faces, `fill` rebuilds them (height field or 3D fill, own UV island and textures) with every byte outside identical, `sweep` renders and ranks fill variants. |
+| `patch.py` | Topology repair under the patch contract: `select` declares the faces, `fill` rebuilds them (height field or 3D fill, own UV island and textures) with every byte outside identical, `sweep` renders and ranks fill variants, `masks` writes the gate's target masks, `stitch` joins a separately generated part onto the character at seam planes. |
 | `selftest_patch.py` | Synthetic end-to-end check of `patch.py` and the patch contract. |
 
 For shape work between gates, spend one turn per idea, not per attempt: see

@@ -146,7 +146,41 @@ angle of 4-6 degrees, every face facing out, and no new creases.
   deltas from +0.0014 to +0.0037. Treat `WORSE` close to the threshold as
   "gate it".
 
+## Stitching a part
+
+`patch.py stitch` replaces the region of the character that a separately made
+part covers. The part might be a torso or arm generated on its own at full
+resolution. Use it when a part, not the whole character, is the unit of
+generation.
+
+1. **Register** the part into the character's glTF space, so the same rig frame
+   applies to both.
+2. **Declare the seams** as planes in the rig frame:
+   `{"planes": [{"point": [x, y, z], "normal": [nx, ny, nz]}]}`. Each normal
+   points into the part's kept side. A torso has a neck plane and a waist plane;
+   an arm has one plane at the shoulder.
+3. **Run**
+   `patch.py stitch --base CHAR.glb --part PART.glb --seams SEAMS.json --out OUT.glb
+   [--params P.json]`. It works as follows:
+   - It cuts the part exactly along the planes, half the gap (`gap_mm`, default
+     8) inside them.
+   - It deletes the character's faces within `reach_mm` of the part, out to half
+     the gap past the planes. It then removes the staircase teeth from that rim.
+   - It pairs each character rim with the part rim it meets and bridges them with
+     a band. The band is zipped by turn around the loop, refined, faired with
+     both sides' one-rings, and cleaned (no chords along a rim).
+   - The band's texture blends the two sides' colours across it.
+   - The output keeps the character's bytes outside the replaced region identical
+     and adds the part, with its own material, and the bands as primitives.
+     `check.py --patch OUT.glb.patch.json` verifies it.
+
+A real forearm, cut out of a character and stitched back in, came out closed with
+no new creases or slivers in 12 s. Put seams through smooth skin or under
+jewellery: a band smooths any relief inside its gap, and on a bracer edge that
+shows as a softened ridge.
+
 ## Self-test
 
 `uv run scripts/selftest_patch.py` builds a textured sphere with a spike, patches
-it in both modes and asserts the contract (about 10 s).
+it in both modes, stitches a second sphere's front onto a plain one, and asserts
+the contract each time (about 15 s).
