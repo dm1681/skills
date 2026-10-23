@@ -22,7 +22,7 @@ while every byte outside it stays identical.
                   [--target T.npz|T.glb] [--params P.json] [--evidence STAGE_DIR]
   patch.py sweep  --base B.glb --patch PATCH.json --out DIR --evidence STAGE_DIR
                   [--params PARAMS.json] [--target T] [--config CFG] [--views ...]
-  patch.py masks  --base B.glb --candidate C.glb --patch PATCH.json --evidence STAGE_DIR
+  patch.py masks  --base B.glb --candidate C.glb [--patch PATCH.json] --evidence STAGE_DIR
                   --out DIR [--dilate-px 8]
 
 select  turns a recipe of face selections into PATCH.json ({"faces": [...], "chart":
@@ -1876,11 +1876,16 @@ def cmd_masks(a):
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     B = Base(a.base, a.front_axis)
-    faces = np.asarray(json.loads(Path(a.patch).read_text())["faces"], np.int64)
     gc = mk.GLB(a.candidate)
-    n_old = len(B.g.prims)
-    new_faces = np.concatenate([np.arange(p["f0"], p["f0"] + p["nf"]) for p in gc.prims[n_old:]]) \
-        if len(gc.prims) > n_old else np.zeros(0, np.int64)
+    import check as chk
+    kb = chk.face_keys(B.g, B.V, B.F)
+    kc = chk.face_keys(gc, B.frame.to_rig(gc.P), gc.F)
+    if a.patch:
+        faces = np.asarray(json.loads(Path(a.patch).read_text())["faces"], np.int64)
+    else:
+        # no patch file (e.g. several stitches in a row): the base faces that did not survive
+        faces = np.flatnonzero(~np.isin(kb, kc))
+    new_faces = np.flatnonzero(~np.isin(kc, kb))
     cams = {}
     ev = Path(a.evidence) / "renders"
     for side_name, prefix in (("r_head.json", "head_"), ("r_fullbody.json", "fullbody_")):
@@ -1962,7 +1967,7 @@ def main():
     k = sub.add_parser("masks")
     k.add_argument("--base", required=True)
     k.add_argument("--candidate", required=True)
-    k.add_argument("--patch", required=True)
+    k.add_argument("--patch", help="PATCH.json; without it, the base faces missing from the candidate")
     k.add_argument("--evidence", required=True, help="the gate evidence the candidate is compared with")
     k.add_argument("--out", required=True)
     k.add_argument("--dilate-px", type=int, default=8)

@@ -196,15 +196,6 @@ def check(base, cand, front_axis="-Y", region=None, patch=None, target=None, rul
         P = json.loads(Path(patch).read_text())
         del_faces = np.asarray(P["faces"], dtype=np.int64)
         keep = np.setdiff1d(np.arange(len(gb.F)), del_faces)
-
-        def face_keys(g, V, F):
-            # a face is its three (position, uv) corners, rotated so the smallest leads
-            corner = np.c_[np.round(V[F.reshape(-1)] * 1e7), np.round(g.UV[F.reshape(-1)] * 1e7)]
-            c = corner.reshape(len(F), 3, 5)
-            lead = np.argmin(c[:, :, 0] * 1e12 + c[:, :, 1] * 1e6 + c[:, :, 2], axis=1)
-            rot = np.stack([c[np.arange(len(F)), (lead + k) % 3] for k in range(3)], 1)
-            return np.ascontiguousarray(rot.reshape(len(F), -1)).view(
-                np.dtype((np.void, rot.dtype.itemsize * 15))).ravel()
         kb = face_keys(gb, Vb, gb.F[keep])
         kc = face_keys(gc, Vc, gc.F)
         survived = np.isin(kb, kc)
@@ -244,6 +235,17 @@ def check(base, cand, front_axis="-Y", region=None, patch=None, target=None, rul
     vs = [c["verdict"] for c in C.values()]
     out["verdict"] = "FAIL" if "FAIL" in vs else "PASS"
     return out
+
+
+def face_keys(g, V, F):
+    """A face as its three (position, uv) corners, rotated so the smallest leads:
+    equal keys mean the same face, whatever its row indices."""
+    corner = np.c_[np.round(V[F.reshape(-1)] * 1e7), np.round(g.UV[F.reshape(-1)] * 1e7)]
+    c = corner.reshape(len(F), 3, 5)
+    lead = np.argmin(c[:, :, 0] * 1e12 + c[:, :, 1] * 1e6 + c[:, :, 2], axis=1)
+    rot = np.stack([c[np.arange(len(F)), (lead + k) % 3] for k in range(3)], 1)
+    return np.ascontiguousarray(rot.reshape(len(F), -1)).view(
+        np.dtype((np.void, rot.dtype.itemsize * 15))).ravel()
 
 
 def _patch_bytes(gb, gc, del_faces):
