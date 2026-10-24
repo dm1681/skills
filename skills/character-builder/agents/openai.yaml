@@ -1,0 +1,4 @@
+interface:
+  display_name: "Character Builder"
+  short_description: "Build a 3D character from reference art unattended, to a goal and budget"
+  default_prompt: "Use $character-builder to build this character from its reference image: write the brief from the project's defaults, choose the route, generate, measure, improve, rig and animate, and report milestone sheets until the run ends DONE, STOPPED or WAITING."

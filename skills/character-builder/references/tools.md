@@ -1,0 +1,39 @@
+# Tools by capability
+
+`CM` is the installed `character-measurement` skill folder and `CB` is this
+skill's folder. Python scripts run with `uv run`, which installs their inline
+dependencies. Blender runs headless:
+`blender -b --factory-startup -P SCRIPT -- ARGS`. Use the Blender executable the
+project's defaults name, or `blender` on `PATH`. Pass absolute paths, and check
+outputs by modification time and content, never by a script's success message.
+
+| Capability | Command | Notes |
+|---|---|---|
+| Balance | `uv run CM/scripts/tripo.py balance` | Before any paid call |
+| Generate | `uv run CM/scripts/tripo.py image-to-model REF --geometry-quality detailed --out RUN/gen --ledger RUN/ledger.jsonl` | Exports face +X |
+| Generate from views | `tripo.py multiview-to-model --front F --left L [--back B] [--right R] --out ...` | `left` means the character's left side |
+| Check the model can be rigged | `tripo.py rig-check --task GEN_TASK --out RUN/rig` | `output.riggable`, suggested `rig_type` |
+| Rig | `tripo.py rig --task GEN_TASK --spec unity --out-format fbx --out RUN/rig` | `--spec` is the engine convention from the brief |
+| Animate | `tripo.py retarget --task RIG_TASK --animation preset:idle --out-format fbx --out RUN/rig` | Up to 5 presets per call: idle, walk, run, dive, climb, jump, slash, shoot, hurt, fall, turn |
+| Retexture parts | `tripo.py texture --task T --part NAME ...` | Keeps geometry and UVs; the only texture call that does |
+| Gate | `uv run CM/scripts/gate.py plan CONFIG`, then `gate.py run CONFIG --stage STAGE --mesh MESH --run RUN [--prev STAGE_DIR] [--front-axis=+X]`, then `gate.py finalize STAGE_DIR` | Read CM's `SKILL.md` before the first gate |
+| Face screen | `uv run CM/scripts/face_screen.py ...` | Seconds; pairs candidates with shared camera jitter |
+| Render-free checks | `uv run CM/scripts/check.py ...` | Flips, slivers, holes, moves outside a region |
+| Parameter sweeps | `uv run CM/scripts/sweep.py ...` | One edit idea, many variants, one contact sheet |
+| Topology repair | `uv run CM/scripts/patch.py select / fill / sweep / masks ...` | Bytes outside the patch stay identical |
+| Region fit | `uv run CM/scripts/fit.py run ...` | Differentiable; cannot rotate limbs |
+| Animation preview | `blender -b --factory-startup -P CB/scripts/preview.py -- MODEL OUT.png [--frames 8] [--turntable 8]` | Also checks the animation moves and lists the bones |
+| Milestone sheet | `uv run CB/scripts/report.py --run RUN --milestone NAME --stage-dir STAGE_DIR [--image PNG ...] [--state WORKING] [--note TEXT]` | Writes `sheets/NAME.png` and a `status.md` section |
+
+**When `uv run` fails** with "trampoline failed to spawn Python child process" or
+"untrusted mount point (os error 448)": Windows blocks the directory links uv
+makes for its own Python installs in some shells. Point `UV_PYTHON` at a Python
+3.12 or later that uv did not install, for that command only. The project's
+defaults name one.
+
+CM's `references/` hold the details: `gates.md` (verdicts and escalation),
+`calibration.md`, `sweeps.md`, `patches.md` and `fitting.md`.
+
+Project-specific steps, such as scaling and orienting for the engine, importing
+into the engine, or tooling for the `face-rig` route, come from the project's
+defaults file. This skill names none of them.

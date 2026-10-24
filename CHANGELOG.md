@@ -7,6 +7,18 @@ All notable changes to this repository are documented here. Versions follow
 
 ### Added
 
+- New `character-builder` skill (personal): builds a 3D character from
+  reference art without supervision. It writes a brief from the project's
+  defaults instead of asking, chooses a route by deliverable, generates,
+  measures with `character-measurement`, improves the largest gap first, rigs
+  and animates, and stops only at `DONE`, `STOPPED` or `WAITING`, so a `/goal`
+  ends cleanly. `report.py` writes milestone sheets and `status.md`;
+  `preview.py` renders animation frames and a turntable in Blender and checks
+  that the animation moves and the bones map to a humanoid.
+- `character-measurement` 0.6.0: `tripo.py rig-check`, `rig` and `retarget`
+  (Tripo V3 auto-rig and animation presets, Unity skeleton by default); the
+  2008 hint says an identical resubmission sometimes passes. Merges the
+  shape-edit harness, the patch contract and `fit.py` into one version.
 - New `character-measurement` skill (personal): gates each stage of a 3D
   character (generated, cleanup, texture, rig) against its reference art.
   `gate.py` renders locked shots through Blender (camera solved onto the

@@ -18,6 +18,7 @@ self-contained under [`skills/`](skills/).
 | `viz-driven-dev` | Build the plot, overlay, or video that would show a feature's effect before implementing it, then regenerate it from real output. |
 | `wow-addon-dev` | Build, debug, package, and publish retail World of Warcraft addons under the taint and secret-value fences. |
 | `character-measurement` | Gate each stage of a 3D character against its reference art with calibrated silhouette, proportion, face and regression scores, and dispatch specialist agents at what fails. |
+| `character-builder` | Build a 3D character from reference art toward a goal and budget without supervision, stopping only at a defined end state (done, stopped or waiting on the user). |
 
 ## Cloudflare artifact publishing
 
@@ -85,6 +86,18 @@ subagents (shape, face, repair, texture, colour, materials, hair, rig,
 expression, lighting, scene, verifier) and ships a Workflow template that loops
 gate, plan, fix and verify. Scripts run through `uv run`, which installs their
 dependencies, CUDA PyTorch included, from inline metadata; renders need Blender.
+
+## Character builder
+
+`character-builder` turns reference art into a built 3D character while the
+user is away. It writes a brief from the project's defaults instead of asking
+questions, picks a route by deliverable (likeness only, rigged and animated, or
+face rig), generates, measures with `character-measurement`, improves the
+largest gap first, rigs and animates, and reports milestone sheets as it goes.
+It stops only at `DONE`, `STOPPED` (budget or a plateau) or `WAITING` (a step
+only the user can do), written on the first line of the run's `status.md`, so a
+`/goal` naming the skill ends cleanly. Its playbook records what moved likeness
+in past builds and what did not.
 
 ## WoW addon development
 
@@ -613,8 +626,9 @@ Mark a work machine once, before its first install:
 The marker (`~/.dm1681-skills-profile`) makes every later install on that
 machine work-safe, with no flag to remember:
 
-- personal skills (`install.PERSONAL_SKILLS`: `character-measurement`,
-  `cloudflare-artifacts`, `olympus-report-progress`, `wow-addon-dev`) are
+- personal skills (`install.PERSONAL_SKILLS`: `character-builder`,
+  `character-measurement`, `cloudflare-artifacts`, `olympus-report-progress`,
+  `wow-addon-dev`) are
   skipped by a default install
   and refused when named, from the installer, the dashboard and `skills`;
   the dashboard and guided wizard hide them (and the global instructions) and
