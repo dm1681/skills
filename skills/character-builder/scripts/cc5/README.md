@@ -15,6 +15,7 @@ for the numpy helpers (`uv run SCRIPT`). `cc5run.py` needs only the standard lib
 | `cc5_ui.ps1` | user desktop | UI Automation (press a dialog button, screenshot), started by `cc5run.py` |
 | `steps/*.py` | CC5 | Step templates; each docstring lists its `ARGS` and `RESULT` |
 | `usd_to_glb.py`, `fbx_check.py` | Blender | Posed USD to GLB; FBX checks |
+| `silhouette_target.py` | uv | Front and side silhouette masks of the source model, for the `fit_body` step |
 | `make_target.py`, `transplant_key.py`, `correct_target.py`, `tint_iris.py` | uv | Offline helpers (see their docstrings) |
 | `cc5mesh.py` | uv | Shared OBJ/GLB reading, matching, rigid-part code |
 | `selftest.py` | uv | Offline tests with known answers |
@@ -28,30 +29,48 @@ Run the steps with `cc5run.py step NAME --args ARGS.json` (or several at once wi
 `cc5run.py plan PLAN.json`, a JSON list of `{"step": NAME, "args": {...}}`). Each prints
 JSON with `status`, the log tail and the step's `RESULT`. Use absolute paths everywhere.
 
-1. **Export session.** `step export_base` on the base `.ccAvatar` with `out_dir` and
-   `name`, and `step posed_readback` on the same avatar and pose (`out`: the base readback
-   for step 4). For the gate's level-1 GLB add `"posed_usd_subdiv": 1`.
-   Done when RESULT lists `<name>_bind.obj`, `<name>_keyed.obj` with its `.ObjKey`, and
-   `<name>_posed.usd`.
+0. **Fit the base** (a generic base such as `Neutral_M`; skip it for a base already built
+   for this character). The wrap's first stage reaches about 80 mm, so a different arm
+   pose or build is beyond it.
+   - `uv run silhouette_target.py SOURCE.glb MASKS.npz --front-axis=+X --preview MASKS.png`
+   - `step fit_body` (`avatar` = the base, `masks`, `save` = FITTED.ccAvatar): pose (upper
+     arms, thighs) then CC5 body sliders on the front and side silhouettes, about 30 s. It
+     writes FITTED.pose.json beside the avatar: pass that as `pose` to every later step.
+
+   Done when RESULT shows the IoU rising (Neutral_M to a bodybuilder: front 0.45 to 0.89,
+   side 0.71 to 0.85) and FITTED.fit_final.png (white both, red source only, cyan avatar
+   only) shows only thin rims. From here, "the base" means FITTED.ccAvatar.
+1. **Export session.** `step export_base` on the base `.ccAvatar` with `out_dir`, `name` and
+   `pose`, and `step posed_readback` on the same avatar and pose (`out`: the base readback
+   for step 4). Done when RESULT lists `<name>_bind.obj`, `<name>_keyed.obj` with its
+   `.ObjKey`, and `<name>_posed.usd`.
 2. **Offline.**
    - `blender -b --factory-startup -P usd_to_glb.py -- POSED.usd POSED.glb`
-   - wrap POSED.glb onto the source shape (`../wrap/`): the wrapped GLB keeps POSED.glb's
-     materials, UVs, frame and units, with only positions moved
+   - wrap POSED.glb onto the source shape (`../wrap/`, `--base POSED.glb --base-front=-Y`).
+     WRAPPED.glb below is `WS/handoff/wrapped_posed.glb`: the wrap in POSED.glb's own
+     world and units. The wrap's `out/naked*.glb` are in the source's world and do not fit
    - `uv run make_target.py --bind BIND.obj --posed POSED.glb --wrapped WRAPPED.glb --out TARGET.obj --report R.json`
    - `uv run transplant_key.py KEYED.obj TARGET.obj TARGET_K.obj --bind BIND.obj`
    - `uv run tint_iris.py --obj BIND.obj --color "#rrggbb" --out IRIS_DIR --json IRIS.json`
+     (the colour: `iris_srgb` in the wrap's `handoff/handoff.json`)
 
    Done when TARGET_K.obj and TARGET_K.ObjKey exist, make_target's report shows every vertex
    matched except the eye occlusion and tear line, `unit_scale_obj_per_glb` near 100, and
    one `eyes` entry per eye.
 3. **Shaping session.** `step build_morph` (avatar = the same base file, `target_obj` =
-   TARGET_K.obj, `morph_name`, `iris` from IRIS.json, `normal_maps`, `strip`, `renders`,
-   `save`), then `step posed_readback` on the saved avatar. The runner relaunches CC5 first
-   because step 1 exported. Done when `RESULT.slider.weight` is 1, the `.ccAvatar` exists,
-   and the renders show the shape and the irises.
+   TARGET_K.obj, `morph_name`, `iris` = the IRIS.json path, `skin_diffuse` = the wrap's
+   `textures/Std_Skin_*_Diffuse.png`, `normal_maps`, `strip`, `renders`, `save`), then
+   `step posed_readback` on the saved avatar. The runner relaunches CC5 first because
+   step 1 exported. Done when `RESULT.slider.weight` is 1, the `.ccAvatar` exists, and the
+   renders show the shape and the irises.
 4. **Correct (optional).** `uv run correct_target.py --bind BIND.obj --target TARGET.obj --posed POSED.glb --wrapped WRAPPED.glb --readback-base BASE.json --readback-result RESULT.json --out TARGET2.obj`,
-   then `transplant_key.py` and `build_morph` again with a new `morph_name`. Stop when the
-   report's error p90 stops dropping.
+   then `transplant_key.py` and `build_morph` again with a new `morph_name` (another
+   library slider file). Keep the morph whose dressed posed export scores better at the
+   gate (step 6), not the one with the lower error p90: on a test character one correction cut the
+   median error from 11 to 7 mm and the knees' p90 from 41 to 16 mm, but the shins moved
+   3 cm forward as a block, so p90 rose from 32 to 36 mm while silhouette IoU went
+   0.877 to 0.887 and tier-1 DreamSim 0.142 to 0.127. Read `error_by_band`; a band whose
+   p50 and p90 are equal moved as a block.
 5. **FBX last.** `step export_fbx_unity` (avatar = the saved file, `out`; SubD 1 and
    ResetBoneScale by default), then
    `blender -b --factory-startup -P fbx_check.py -- OUT.fbx PREFIX --ref-obj MORPHED_BIND.obj --iris "#rrggbb" --base-verts N`
@@ -60,7 +79,19 @@ JSON with `status`, the log tail and the step's `RESULT`. Use absolute paths eve
    `bones_with_scale` is 0, no iris is `grey`, teeth and tongue are 0% visible from the front,
    eye offsets are within 0.5 mm of the reference, bind-pose mismatches are 0, and
    `subdivision_ratio` is about 4.
-6. `cc5run.py stop`.
+6. **Measure.** The FBX shows CC5's bind pose, not the reference's stance, and has no hair
+   or clothes, so gate a posed, dressed export: `step export_base` on the saved avatar with
+   `pose`, `"posed_usd": false, "posed_usd_subdiv": 1` (and `bind_obj` for step 5's
+   `--ref-obj`), `usd_to_glb.py` on the `_posed_sd1.usd`, then
+   `wrap.py composite WS --onto POSED_SD1.glb --out DRESSED.glb` and
+   `gate.py run CONFIG --stage generated --run RUN --mesh DRESSED.glb --front-axis=-Y`
+   (absolute scores; compare them with the wrap's own `out/dressed.glb` gated the same way,
+   which is what the round trip can at best keep). Gating the naked model against art
+   with hair fails for the wrong reason: the full-body shot is framed on the silhouette's
+   top row, so a bald head scales the whole body up (silhouette IoU 0.76 naked, 0.88
+   dressed, same model). Run `clean.py` on the FBX itself (it converts it to a rest-pose
+   GLB).
+7. `cc5run.py stop`.
 
 ## Runner behaviour
 
@@ -129,8 +160,17 @@ JSON with `status`, the log tail and the step's `RESULT`. Use absolute paths eve
   (`base_build` writes `<save>.pose.json`). Readbacks and posed exports need the same pose:
   the base readback matched its USD export to 0.0 mm.
 - **FBX crashes.** Scripted FBX exports have crashed CC5 2-15 s after returning (the file was
-  complete); none of five did on 2026-10-24. The grace watch and auto-restart cover it; put the
+  complete); none of nine did on 2026-10-24. The grace watch and auto-restart cover it; put the
   FBX last in a session.
+- **Step scripts share one namespace with `cc5lib.py`.** A module-level name in a step
+  replaces the helper of that name for the whole script: a step's own `VIEWS` dict broke
+  `render()` (`TypeError: can only concatenate str`). Give step globals distinct names.
+- **Readbacks without renders.** `GetVertices(True)` takes 3 ms for 14k vertices and shows a
+  slider change at once; a pose key shows only after `RGlobal.RenderImage` (0.2 s). Neutral_M
+  wears `Boxers` (clothes) and no hair; `FullBodyPart` OBJ exports leave clothes out.
+- **Openings at the inner eye corners.** The skin has an open loop (about 6 mm) at each tear
+  duct, normally behind the tear line and eye occlusion meshes. `export_fbx_unity` drops those
+  (`RemoveTearLineAndOcclusion`), so clean.py reports two holes there.
 
 ## Measured
 
@@ -148,6 +188,16 @@ JSON with `status`, the log tail and the step's `RESULT`. Use absolute paths eve
 
 Peak working set stayed under 4 GB outside the `list(pair)` trap. The SubD-1 FBX: 56,412
 body vertices (14,164 at level 0), 148 body blendshapes at both levels, 101 bones.
+
+2026-10-24, Neutral_M fitted to a Tripo bodybuilder, whole route from a fresh CC5:
+
+| Action | Time |
+|---|---|
+| Launch / relaunch before the shaping session | 54 s / 50 s |
+| `fit_body` (pose, 26 sliders, reload, pose) | 30 s |
+| `export_base` (bind, keyed, posed USD) | 14 s |
+| `build_morph` / `posed_readback` | 10 s / 4 s |
+| `export_base` with `posed_usd_subdiv` 1 / `export_fbx_unity` SubD 1, 4096 textures | 18 s / 33 s (+20 s grace each) |
 
 ## Self-test
 

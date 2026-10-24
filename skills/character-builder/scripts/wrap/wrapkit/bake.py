@@ -610,6 +610,9 @@ def write_handoff(ws):
         "marks_npz": rel("handoff_marks"),
         "base_to_target_rig": rel("handoff_align"),
         "naked_glb": rel("naked"), "naked_glb_world": "target glTF world (posed like the base GLB)",
+        "wrapped_posed_glb": rel("handoff_wrapped_posed"),
+        "wrapped_posed_glb_world": "the base GLB's own world and units (the align similarity undone): "
+                                   "make_target.py --posed BASE.glb --wrapped this file",
         "textures": tex,
         "iris_srgb": ws.derived("iris", {}).get("srgb"), "iris_source": ws.derived("iris", {}).get("source"),
     }

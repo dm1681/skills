@@ -19,6 +19,11 @@ A full run takes 2-3 minutes (`--fast`: under a minute; 5 shots, no sweep, no
 persistence renders). Blender renders the studio look in parallel with the
 render-free checks. Write the front axis with `=`. Tripo API exports face `+X`.
 
+MESH may also be an FBX, OBJ or .blend: `model_to_glb.py` first writes it as a
+static GLB in its rest pose (armatures at rest, shape keys at zero) into DIR, and
+every check runs on that file. An FBX carries no glTF alpha mode, so `card_alpha`
+on a converted FBX reports Blender's import choice, not what the engine will do.
+
 ## Outputs
 
 ```
@@ -186,6 +191,14 @@ shots compare. Findings match by detector and position within 5 mm:
 `prev.removed`, `prev.persisting`, `prev.new`, plus every check whose verdict
 changed. After a fix pass, the targeted findings should be removed and nothing new
 should appear outside the fixed region.
+
+Each run normalises its own mesh by its bounding box, so an edit that moves the feet
+or hands shifts the whole rig frame: on one character a 1 cm shift turned every
+finding into "removed" plus "new". clean.json therefore records the run's `frame`,
+and `--prev` maps the previous cameras and finding positions through the mesh's world
+when both meshes share one (same front axis, scale within 5 %, offset under 10 cm);
+`prev.frame_anchor` says which happened. A previous run without `frame` (older
+clean.py) still matches in rig frames: re-run it first.
 
 ## Reviewer rubric
 

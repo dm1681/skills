@@ -15,7 +15,10 @@
   wrap.py write WS        the naked wrap GLB + the round-trip files (handoff/)
   wrap.py bake WS         project the target's colours onto the base skin tiles
                           (fills, de-lighting, paint removal, seams, iris colour)
-  wrap.py composite WS    layer the target's hair, outfit, trim and accessories on top
+  wrap.py composite WS [--onto MODEL.glb --out OUT.glb]
+                          layer the target's hair, outfit, trim and accessories on top
+                          (--onto: on another model in the base GLB's world, e.g. the
+                          posed export of the finished CC5 character, for the gate)
   wrap.py run WS [--from STEP] [--to STEP]   the steps above in order
   wrap.py preview WS [--glb LABEL=GLB ...]   close-up renders for judging (README.md)
   wrap.py set WS NAME=JSON ...   change parameters (see README.md)
@@ -239,8 +242,10 @@ def cmd_write(a):
     al = np.load(ws.output("align"))
     reg = regions.load(ws.output("regions"))
     out = ws.p("out", "naked_geometry.glb")
-    _, rep = wr.write(ws, load_base(ws), al["Tm"], d["V"], d["X0"], reg, T.frame, out)
+    posed = ws.p("handoff", "wrapped_posed.glb")       # base GLB world: make_target.py --wrapped
+    _, rep = wr.write(ws, load_base(ws), al["Tm"], d["V"], d["X0"], reg, T.frame, out, base_world_path=posed)
     ws.set_output("naked_geometry", out)
+    ws.set_output("handoff_wrapped_posed", posed)
     # round-trip files: the posed wrap (welded skin), its marks and the alignment
     Tm = al["Tm"]
     s_al = float(np.cbrt(np.linalg.det(Tm[:3, :3])))
@@ -303,6 +308,9 @@ def build_parser():
     p.add_argument("ws")
     p = sub.add_parser("composite")
     p.add_argument("ws")
+    p.add_argument("--onto", help="dress this GLB (base GLB world) instead of the wrap, e.g. a posed export of the "
+                                  "finished CC5 character")
+    p.add_argument("--out", help="output GLB (default WS/out/dressed.glb; required with --onto)")
     p = sub.add_parser("preview")
     p.add_argument("ws")
     p.add_argument("--glb", nargs="*", help="LABEL=PATH GLBs in the target's glTF world (default: naked, dressed)")
@@ -360,7 +368,10 @@ def cmd_bake(a):
 
 def cmd_composite(a):
     from wrapkit import composite
-    composite.run(Workspace(a.ws))
+    onto, out = getattr(a, "onto", None), getattr(a, "out", None)
+    if onto and not out:
+        raise SystemExit("--onto needs --out (the wrap's own dressed.glb stays as it is)")
+    composite.run(Workspace(a.ws), onto=onto, out=out)
 
 
 COMMANDS = {"init": cmd_init, "set": cmd_set, "show": cmd_show, "label": cmd_label, "align": cmd_align,

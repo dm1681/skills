@@ -58,9 +58,9 @@ after a parameter change, and records its inputs, measured values and outputs in
 | `landmarks` | Renders the first wrap with the same physical cameras and pairs its landmarks with the target's. Eye contours snap to the lid ring. | `marks.npz` |
 | `fit` | Non-rigid wrap with the landmark pairs. | `fit.npz`, `previews/fit_overlay.png` |
 | `fair` | Optional: re-solves sharp creases in the chest band (bra-cup rims) as a smooth bi-Laplacian surface. | `wrap.npz` |
-| `write` | Writes the naked GLB in the target's glTF world and the round-trip files. Each eye takes its socket's affine map, clamped. Teeth and tongue take the mouth's similarity. Lashes follow the displacement field. Clothes, hair cards, beards and brows of the base are dropped. | `out/naked_geometry.glb`, `handoff/` |
+| `write` | Writes the naked GLB in the target's glTF world and the round-trip files. Each eye takes its socket's affine map, clamped. Teeth and tongue take the mouth's similarity. Lashes follow the displacement field. Clothes, hair cards, beards and brows of the base are dropped. | `out/naked_geometry.glb`, `handoff/` (incl. `wrapped_posed.glb`, base GLB world) |
 | `bake` | Projects the target's colours onto the skin tiles: fills, de-lighting, paint and shadow removal, seam levelling, iris tint. | `out/naked.glb`, `textures/*.png`, masks and previews |
-| `composite` | Adds the target's hair, outfit, trim and proud accessories as one primitive, for the gate. | `out/dressed.glb` |
+| `composite` | Adds the target's hair, outfit, trim and proud accessories as one primitive, for the gate. `--onto GLB --out OUT` dresses another model in the base GLB's world instead (the finished character). | `out/dressed.glb` |
 
 ### Topology regions (no metre boxes)
 
@@ -163,6 +163,10 @@ WS/previews/            labels, overlays, masks, tile previews, render sheets
 
 `WS/handoff/handoff.json` lists everything. In detail:
 
+- **`handoff/wrapped_posed.glb`** is the naked wrap in the base GLB's own world and
+  units (the `align` similarity undone), row for row like the base GLB minus the dropped
+  meshes. It is the `--wrapped` input of `../cc5/make_target.py`, with the base GLB as
+  `--posed`.
 - **`handoff/wrap.npz`** is the posed wrap of the welded base skin, in the target's
   rig frame:
   - `V`: the wrapped positions.
@@ -186,6 +190,11 @@ WS/previews/            labels, overlays, masks, tile previews, render sheets
   (`derived.iris`), with the picture it came from.
 - **`out/naked.glb`** is the textured naked wrap in the target's glTF world, posed
   like the base GLB. Use it for checks.
+
+After the round trip, `wrap.py composite WS --onto FINAL_POSED.glb --out DRESSED.glb`
+puts the same hair, outfit and accessories on the finished character (a posed export in
+the base GLB's world, e.g. `usd_to_glb.py` output of CC5's posed USD), so the gate
+compares it with the art like `out/dressed.glb`. The cloth clearance is skipped there.
 
 ## Limits
 

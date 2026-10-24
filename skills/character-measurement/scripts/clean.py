@@ -20,7 +20,9 @@ run       writes DIR/clean.json (every check: value, unit, rule, verdict, eviden
           a reviewer agent), DIR/contact_sheet.png, DIR/findings/<id>.png (studio |
           flat | clay crops), DIR/overlays/ and DIR/renders/ (+ shots.json: the
           locked cameras; --prev DIR reuses that run's cameras and reports findings
-          removed, persisting and new). Prints one JSON summary.
+          removed, persisting and new, both mapped through the mesh's world when the
+          two meshes share one). Prints one JSON summary. MESH is a GLB, or an FBX,
+          OBJ or .blend that model_to_glb.py first writes as a rest-pose GLB in DIR.
 selftest  injects holes, a crack, a blob, a texture seam, a streak, a shading
           gradient and JPEG blocking into a synthetic textured mesh and reports recall
           and false positives per detector (no Blender needed).
@@ -327,6 +329,60 @@ def start_blender(args, mesh, shots_path, rdir):
     return subprocess.Popen(cmd, stdout=logf, stderr=subprocess.STDOUT), logf
 
 
+def as_glb(args, mesh, out):
+    """The mesh checks read GLB. Any other model the gate takes (FBX, OBJ, .blend) is first
+    written as a static rest-pose GLB with its materials (model_to_glb.py, in Blender)."""
+    if mesh.suffix.lower() == ".glb":
+        return mesh
+    import bclient
+    exe = bclient.find_blender(args.blender)
+    dst = out / (mesh.stem + "_rest.glb")
+    r = subprocess.run([exe, "-b", "--factory-startup", "-P", str(HERE / "model_to_glb.py"), "--", str(mesh), str(dst)],
+                       capture_output=True, text=True, encoding="utf-8", errors="replace")
+    if not dst.exists():
+        raise SystemExit(f"could not convert {mesh.name} to GLB:\n{(r.stdout + r.stderr)[-2000:]}")
+    log(f"converted {mesh.name} -> {dst.name} (rest pose, no skin or morphs)")
+    return dst
+
+
+def frame_of(M):
+    """The rig frame of this run (rig = s * rotated world + t), saved so a later --prev run
+    can anchor its cameras and finding positions to the mesh's world, not to its bbox."""
+    return {"front_axis": M.front_axis, "s": float(M.frame.s), "t": [float(v) for v in M.frame.t]}
+
+
+def prev_mapper(prev_frame, cur):
+    """Map from the previous run's rig frame into this run's. Each run normalises its own
+    mesh by its bounding box, so moving the feet or the hands shifts the whole rig frame
+    (1 cm moved every finding past the 5 mm match). When both meshes share a world (same
+    front axis, scale within 5 %, offset under 10 cm), map through that world instead.
+    Returns (fn or None, info)."""
+    if not prev_frame:
+        return None, "previous run saved no frame (older clean.py): matching in rig frames"
+    k = cur["s"] / prev_frame["s"]
+    dt = np.asarray(cur["t"]) - np.asarray(prev_frame["t"]) * k
+    if prev_frame.get("front_axis") != cur["front_axis"] or abs(k - 1) > 0.05 or np.linalg.norm(dt) > 0.10:
+        return None, f"different worlds (scale ratio {k:.3f}, offset {np.linalg.norm(dt):.3f} m): matching in rig frames"
+    tp, tc = np.asarray(prev_frame["t"]), np.asarray(cur["t"])
+
+    def fn(r):
+        return (k * (np.asarray(r, float) - tp) + tc).tolist()
+    return fn, {"scale_ratio": round(k, 5), "shift_m": [round(float(v), 4) for v in (tc - tp * 1.0)]}
+
+
+def map_shots(shots, fn):
+    out = copy.deepcopy(shots)
+    for s in out.values():
+        for key in ("focus", "location"):
+            if key in s:
+                s[key] = fn(s[key])
+        if "matrix_world" in s:
+            m = s["matrix_world"]
+            x, y, z = fn([m[0][3], m[1][3], m[2][3]])
+            m[0][3], m[1][3], m[2][3] = x, y, z
+    return out
+
+
 def run(args):
     import cv2
     t_start = time.time()
@@ -341,17 +397,22 @@ def run(args):
     rules["display_px_mm"] = px_disp
     ctx = {"display": args.display, "px_mm": px_disp, "desk_px_mm": DISPLAYS["desk"],
            "inspect_px_mm": DISPLAYS["inspect"]}
-    mesh = Path(args.mesh).resolve()
+    mesh = as_glb(args, Path(args.mesh).resolve(), out)
     M = cm.Model(str(mesh), args.front_axis)
     L = cs.landmarks(M.V)
     log(f"loaded {mesh.name}: {M.nf} faces, {len(M.mat_names)} primitives, single material: {M.single_material}")
 
-    # locked cameras: --prev reuses the previous run's shots
-    prev = None
+    # locked cameras: --prev reuses the previous run's shots, anchored to the mesh's world
+    prev, to_cur, anchor = None, None, None
+    frame = frame_of(M)
     if args.prev:
         pdir = Path(args.prev)
         prev = json.loads((pdir / "clean.json").read_text()) if (pdir / "clean.json").exists() else None
         shots = json.loads((pdir / "renders" / "shots.json").read_text())["shots"]
+        to_cur, anchor = prev_mapper((prev or {}).get("frame"), frame)
+        if to_cur:
+            shots = map_shots(shots, to_cur)
+        log("prev frame:", anchor)
         if args.fast:
             shots = {k: v for k, v in shots.items() if k in cs.build_shots(M.V, fast=True)[0]} or shots
         shot_source = str(pdir / "renders" / "shots.json")
@@ -614,7 +675,8 @@ def run(args):
     # ------------------------------------------------------------------ --prev
     prev_out = None
     if prev:
-        pf = [f for f in prev.get("findings", []) if f["verdict"] in ("FAIL", "NEEDS_REVIEW")]
+        pf = [dict(f, rig=to_cur(f["rig"]) if to_cur else f["rig"])
+              for f in prev.get("findings", []) if f["verdict"] in ("FAIL", "NEEDS_REVIEW")]
         cur = [f for f in allf if f["verdict"] in ("FAIL", "NEEDS_REVIEW")]
         used = set()
         persisting, removed = [], []
@@ -638,6 +700,7 @@ def run(args):
             if f["id"] not in used:
                 f["prev"] = {"status": "new"}
         prev_out = {"dir": str(Path(args.prev).resolve()), "matched_within_mm": rules["prev_match_mm"],
+                    "frame_anchor": anchor,
                     "removed": removed, "persisting": persisting, "new": new,
                     "counts": {"removed": len(removed), "persisting": len(persisting), "new": len(new)},
                     "verdict_before": prev.get("verdict"),
@@ -659,7 +722,7 @@ def run(args):
     for e in checks.values():
         counts[e["verdict"]] = counts.get(e["verdict"], 0) + 1
     res = {"tool": "clean.py", "version": VERSION, "mesh": str(mesh), "mesh_sha256": sha256(mesh),
-           "front_axis": args.front_axis, "mode": "fast" if args.fast else "full",
+           "front_axis": args.front_axis, "frame": frame, "mode": "fast" if args.fast else "full",
            "display": {"name": args.display, "px_per_mm": px_disp, "desk_px_per_mm": DISPLAYS["desk"],
                        "render_px_per_mm": rules["render_px_mm"], "sweep_px_per_mm": rules["sweep_px_mm"]},
            "ref": str(Path(args.ref).resolve()) if args.ref else None,

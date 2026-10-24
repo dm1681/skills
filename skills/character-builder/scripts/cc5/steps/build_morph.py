@@ -23,7 +23,8 @@ ARGS
   textures      [{"mesh": M, "material": MAT, "channel": "Diffuse|Normal|Opacity|...", "path": png}, ...]
   iris          {"color": "#rrggbb" | [r, g, b], "inner_color": optional, "cloudy_color": optional,
                  "brightness": optional, "maps": {"Std_Eye_R": png, "Std_Eye_L": png,
-                 "Std_Cornea_R": png, "Std_Cornea_L": png}}
+                 "Std_Cornea_R": png, "Std_Cornea_L": png}}, or the path of tint_iris.py's
+                --json file (its "iris" block is used)
                 The colour goes into the cornea's Digital_Human Eye shader (what CC5 renders);
                 the maps (tint_iris.py) are what an FBX export carries. Without maps the
                 exported irises stay CC5's default grey.
@@ -37,6 +38,7 @@ ARGS
 RESULT: slider id, category and weight, texture statuses, iris parameters read back,
 normal map operations, removed objects, saved file.
 """
+import json
 import os
 import RLPy
 
@@ -132,6 +134,10 @@ RESULT["textures"] = tex
 
 # ---- iris colour: cornea shader (CC5's own render) + eye/cornea diffuse maps (what exports carry)
 iris = ARGS.get("iris")
+if isinstance(iris, str):           # tint_iris.py --json output: {"iris": {...}, "details": ..., "missing": ...}
+    with open(iris, encoding="utf-8") as f:
+        iris = json.load(f)
+    iris = iris.get("iris", iris)
 if iris:
     eye_mesh = iris.get("mesh", "CC_Base_Eye")
     c = colour(iris["color"])

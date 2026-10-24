@@ -58,9 +58,9 @@ reference the user drew may be used if the brief lists it. Never edit the art.
 
 | Gap (how it shows) | Fix | Check with |
 |---|---|---|
-| Outline or proportions off | Fit the base's body sliders and pose to the outline before wrapping; regenerate the source if it is off | Silhouette gate |
+| Outline or proportions off | Fit the base's pose and body sliders to the source's silhouettes before wrapping (`scripts/cc5` step `fit_body`, about 30 s); regenerate the source if it is off | `fit_body` overlay; silhouette gate |
 | Face reads as someone else (`LOOKALIKE` or `FAIL`) | Landmark pairs in the wrap (eyes, nose, mouth, jaw); for an image-to-3D deliverable, landmark-guided deformation | `face_screen.py`, then the gate |
-| Faceted silhouette (jaw, ears, fingers) | Export at subdivision level 1 or higher | Clean check: faceting |
+| Faceted silhouette (jaw, ears, fingers) | Export at subdivision level 1 or higher. Level 1 still left 18% of edge length faceted at `inspect` scale on a CC5 body (rule: 5%); level 2 has four times the vertices and blendshape memory, so it is the user's call | Clean check: faceting |
 | Colour step along a texture-tile border (neck, hips, thighs) | Match colour across tiles in the bake | Clean check: tile seams |
 | Accessories, tear streaks or a hairline painted onto skin | Exclude them from the projection and fill from neighbouring skin on the surface. Keep face markings the reference art really shows (`wrap.py` `face_paint=keep`): removing designed markings cost about 0.01 of face likeness on a character that has them | Clean check: spurious edges; reviewer |
 | Lighting painted into the skin (shadows under hair, dark creases) | De-light the bake against the mesh's normals and occlusion | Clean check: baked lighting |

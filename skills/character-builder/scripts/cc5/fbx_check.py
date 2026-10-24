@@ -13,7 +13,8 @@ Checks
 - materials: textures per material; skin normal maps' flatness (a neutral map reads as
   mean (0.5, 0.5, 1.0) with no spread);
 - irises: mean colour of the iris ring in each eye and cornea base-colour map ("grey"
-  when unsaturated), and the distance to --iris;
+  when unsaturated, unless within 20 of --iris: grey-blue art tints to an unsaturated
+  colour on purpose), and the distance to --iris;
 - placement in the rest pose: the share of teeth and tongue vertices visible from the
   front through the closed lips (rays against the body), and each eyeball's offset from
   its lid opening. With --ref-obj (CC5's own bind OBJ of the same avatar, which is the
@@ -202,6 +203,12 @@ if iris_want:
     want = np.array([int(h[i:i + 2], 16) for i in (0, 2, 4)], float)
     for v in iris.values():
         v["distance_to_wanted"] = round(float(np.linalg.norm(np.array(v["rgb"]) - want)), 1)
+        # "grey" means CC5's untinted default; an iris tinted to a wanted colour that is itself
+        # grey-blue or hazel-grey is unsaturated too, so judge it against the wanted colour
+        v["matches_wanted"] = v["distance_to_wanted"] <= 20.0
+        if v["grey"] and v["matches_wanted"]:
+            v["grey"] = False
+            v["note"] = "unsaturated, but within 20 of the wanted colour"
 info["iris"] = iris
 
 

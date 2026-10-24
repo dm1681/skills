@@ -4,15 +4,18 @@
 # ///
 """Write a milestone sheet and its status.md section for a character build.
 
-  report.py --run RUN --milestone NAME [--stage-dir STAGE_DIR] [--image PNG ...]
-            [--state WORKING|DONE|STOPPED|WAITING] [--note TEXT]
+  report.py --run RUN --milestone NAME [--stage-dir STAGE_DIR] [--clean CLEAN_DIR]
+            [--image PNG ...] [--state WORKING|DONE|STOPPED|WAITING] [--note TEXT]
 
 The sheet puts the reference beside the gate's renders (full body, head front,
-head three-quarter) and the silhouette overlay, then any extra images (such as a
-preview.py sheet), with the scores in plain words underneath. It goes to
-RUN/sheets/NAME.png. A section for the milestone is appended to RUN/status.md,
-whose first line is set to the state. Credits come from RUN/ledger.jsonl and hours
-from the first report of the run. Prints one JSON object.
+head three-quarter) and the silhouette overlay, then the clean check's contact
+sheet and any extra images (such as a preview.py sheet), with the scores and the
+clean-check result in plain words underneath. CLEAN_DIR is a clean.py output folder
+(default STAGE_DIR/clean when it exists). The sheet goes to RUN/sheets/NAME.png. A
+section for the milestone is appended to RUN/status.md, whose first line is set to
+the state. Credits come from RUN/ledger.jsonl; hours from the "Started" line of
+status.md (intake's template), else from the first report of the run. Prints one
+JSON object.
 """
 import argparse
 import datetime as dt
@@ -83,6 +86,11 @@ def scores(stage):
         line = f"Outline match (IoU, 1 = identical): {sil.get('iou_aligned')}"
         if "iou_aligned" in tol:
             line += f", your line {tol['iou_aligned']}"
+        metrics = gates.get("silhouette_front", {}).get("metrics") or {}
+        if sil.get("boundary_mean_pct_h") is not None:
+            # the gate's verdict combines both metrics; say which one decided it
+            line += (f"; outline distance {sil['boundary_mean_pct_h']}% of height"
+                     f" ({metrics.get('iou_aligned', '?')} / {metrics.get('boundary_mean_pct_h', '?')})")
         lines.append(line + f" -> {gates.get('silhouette_front', {}).get('verdict')}")
     f1 = load_json(stage / "gates" / "face_tier1.json")
     if f1:
@@ -122,6 +130,29 @@ def scores(stage):
     return lines, refs
 
 
+def clean_lines(clean_dir):
+    """Plain-words lines from a clean.py output folder, and its contact sheet."""
+    c = load_json(clean_dir / "clean.json")
+    if not c:
+        return [], None
+    checks = c.get("checks", {})
+    by = {v: sorted(n for n, e in checks.items() if e.get("verdict") == v) for v in ("FAIL", "NEEDS_REVIEW")}
+    counts = c.get("finding_counts", {})
+    lines = [f"Clean at close range ({(c.get('display') or {}).get('name', '?')} scale): {c.get('verdict')}"]
+    if by["FAIL"]:
+        lines.append("Clean check, failing: " + ", ".join(by["FAIL"]))
+    if by["NEEDS_REVIEW"]:
+        lines.append("Clean check, for the reviewer: " + ", ".join(by["NEEDS_REVIEW"])
+                     + f" ({counts.get('NEEDS_REVIEW', 0)} findings; {counts.get('FAIL', 0)} hard FAIL findings)")
+    prev = c.get("prev")
+    if prev:
+        n = prev.get("counts", {})
+        lines.append(f"Clean check, against the previous run: {n.get('removed', 0)} removed, {n.get('persisting', 0)} "
+                     f"persisting, {n.get('new', 0)} new")
+    sheet = clean_dir / "contact_sheet.png"
+    return lines, (sheet if sheet.exists() else None)
+
+
 def spend(run):
     credits = 0.0
     ledger = run / "ledger.jsonl"
@@ -134,7 +165,19 @@ def spend(run):
     started_file = run / ".started"
     now = dt.datetime.now()
     if not started_file.exists():
-        started_file.write_text(now.isoformat(timespec="seconds"))
+        # the first report usually comes an hour or more into the run: take the start from
+        # status.md ("Started 2026-01-01 10:00, ..." in intake.md's template) when it is there
+        first = now
+        status = run / "status.md"
+        if status.exists():
+            import re
+            m = re.search(r"Started (\d{4}-\d{2}-\d{2})[ T](\d{1,2}:\d{2})", status.read_text(encoding="utf-8"))
+            if m:
+                try:
+                    first = dt.datetime.fromisoformat(f"{m.group(1)} {m.group(2).zfill(5)}")
+                except ValueError:
+                    pass
+        started_file.write_text(first.isoformat(timespec="seconds"))
     started = dt.datetime.fromisoformat(started_file.read_text().strip())
     return round(credits, 1), round((now - started).total_seconds() / 3600, 2), started
 
@@ -195,6 +238,7 @@ def main():
     ap.add_argument("--run", required=True)
     ap.add_argument("--milestone", required=True)
     ap.add_argument("--stage-dir")
+    ap.add_argument("--clean", help="clean.py output folder (default STAGE_DIR/clean when it exists)")
     ap.add_argument("--image", action="append", default=[])
     ap.add_argument("--state", default="WORKING", choices=STATES)
     ap.add_argument("--note", default="")
@@ -203,8 +247,17 @@ def main():
     run.mkdir(parents=True, exist_ok=True)
     stage = Path(a.stage_dir).resolve() if a.stage_dir else None
     lines, refs = scores(stage) if stage else ([], {})
+    clean_dir = Path(a.clean).resolve() if a.clean else (stage / "clean" if stage else None)
+    extra = list(a.image)
+    if clean_dir and (clean_dir / "clean.json").exists():
+        cl, contact = clean_lines(clean_dir)
+        lines += cl
+        if contact:
+            extra.insert(0, str(contact))
+    elif a.clean:
+        lines.append(f"Clean check: no clean.json in {clean_dir}")
     credits, hours, started = spend(run)
-    dest = sheet(run, a.milestone, stage, a.image, lines, refs)
+    dest = sheet(run, a.milestone, stage, extra, lines, refs)
     status = update_status(run, a.state, a.milestone, a.note, lines, credits, hours, started, dest)
     print(json.dumps({"sheet": str(dest), "status": str(status), "state": a.state,
                       "credits_spent": credits, "hours": hours, "scores": lines}, indent=2))

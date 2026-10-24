@@ -33,7 +33,10 @@ def vnorm(V, Fx, nv):
     return N / np.maximum(np.linalg.norm(N, axis=1, keepdims=True), 1e-20)
 
 
-def write(ws, base, Tm, X, X0, reg, target_frame, out_path):
+def write(ws, base, Tm, X, X0, reg, target_frame, out_path, base_world_path=None):
+    """out_path: the naked wrap in the target's glTF world. base_world_path (optional): the
+    same wrap in the base GLB's own world (its frame and units; the similarity `align`
+    found is undone), which is what make_target.py --wrapped compares with the posed base."""
     g = base.g
     A = base.V @ Tm[:3, :3].T + Tm[:3, 3]                  # every base row, aligned
     s_al = float(np.cbrt(np.linalg.det(Tm[:3, :3])))
@@ -100,4 +103,12 @@ def write(ws, base, Tm, X, X0, reg, target_frame, out_path):
     if drop:
         glb.drop_primitives(g, drop)
     g.save(str(out_path))
+    if base_world_path is not None:
+        # target rig -> base rig (inverse of the align similarity) -> base glTF world
+        Ti = np.linalg.inv(Tm)
+        g.set_positions(base.frame.from_rig(new @ Ti[:3, :3].T + Ti[:3, 3]))
+        Nb = base.frame.vec_from_rig(Nr @ Ti[:3, :3].T)
+        g.set_normals(Nb / np.maximum(np.linalg.norm(Nb, axis=1, keepdims=True), 1e-20), np.arange(len(new)))
+        g.save(str(base_world_path))
+        report["base_world_glb"] = str(base_world_path)
     return new, report
