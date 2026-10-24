@@ -7,6 +7,20 @@ All notable changes to this repository are documented here. Versions follow
 
 ### Added
 
+- `character-measurement`: `clean.py` checks that a character is clean at close
+  range: holes, cracks, faceting, normals, self-intersections, blobs, tile and
+  UV seams, padding bleed, baked lighting, JPEG blocking, texel density and
+  materials, plus screen detectors on locked close-up renders (spurious painted
+  edges, foreign colour, streaks). Thresholds are physical at a stated viewing
+  scale; `selftest` injects synthetic defects. Findings that need judgement go
+  to a reviewer agent with the rubric in `references/clean.md`; `--prev`
+  reports removed, persisting and new findings.
+- `character-builder`: `scripts/cc5/` drives Character Creator 5 unattended (a
+  launcher through an interactive scheduled task, a memory watchdog, the
+  recovery prompt, relaunch between export and shaping sessions) and runs the
+  CC5 side of the clean-base route: base export with key, morph import, iris
+  colour, neutral skin normals, posed readback and a level-1 Unity FBX with
+  bone scale reset.
 - New `character-builder` skill (personal): builds a 3D character from
   reference art without supervision. It writes a brief from the project's
   defaults instead of asking, chooses a route by deliverable, generates,

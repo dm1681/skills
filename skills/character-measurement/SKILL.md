@@ -94,6 +94,10 @@ inline metadata. Every command prints one JSON object to stdout.
 | `patch.py` | Topology repair under the patch contract: `select` declares the faces, `fill` rebuilds them (height field or 3D fill, own UV island and textures) with every byte outside identical, `sweep` renders and ranks fill variants, `masks` writes the gate's target masks, `stitch` joins a separately generated part onto the character at seam planes. |
 | `selftest_patch.py` | Synthetic end-to-end check of `patch.py` and the patch contract. |
 | `fit.py` | `run`, `region`, `selftest`, `setup`, `convert`: deform a region of a GLB toward the references by differentiable rendering (DRTK, MIT), through the gate's cameras. Topology, UVs and textures stay byte-identical. |
+| `clean.py` | `run`, `selftest`: is the character clean at close range? Holes, cracks, faceting, normals, self-intersections, blobs, seams, mip bleed, baked lighting, JPEG blocking, texel density, PBR values, and screen detectors (spurious edges, foreign colour, streaks, back faces) on locked 6 px/mm close-ups; located findings, studio/flat/clay crops and a reviewer list. `--prev` reports removed, persisting and new findings. |
+
+To judge cleanliness (not likeness) before handing a character over, run `clean.py` per
+[references/clean.md](references/clean.md).
 
 For shape work between gates, spend one turn per idea, not per attempt: see
 [references/sweeps.md](references/sweeps.md). For flaps, folds, shards, blobs and
