@@ -7,6 +7,13 @@ All notable changes to this repository are documented here. Versions follow
 
 ### Added
 
+- `character-builder`: `scripts/wrap/` is the mesh side of the clean-base route:
+  it wraps a rig-ready base onto a generated model, with regions taken from the
+  base's own topology, heuristic target labels, landmark pairs from MediaPipe,
+  and a clean texture bake (iris colour from the reference art, skin under
+  garments and hair filled from neighbouring skin, face paint and shadow bleed
+  masked out, ambient-occlusion de-lighting, seamless tile borders). It ran on
+  two very different characters without parameter changes.
 - `character-measurement`: `clean.py` checks that a character is clean at close
   range: holes, cracks, faceting, normals, self-intersections, blobs, tile and
   UV seams, padding bleed, baked lighting, JPEG blocking, texel density and

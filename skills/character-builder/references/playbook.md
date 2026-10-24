@@ -62,7 +62,7 @@ reference the user drew may be used if the brief lists it. Never edit the art.
 | Face reads as someone else (`LOOKALIKE` or `FAIL`) | Landmark pairs in the wrap (eyes, nose, mouth, jaw); for an image-to-3D deliverable, landmark-guided deformation | `face_screen.py`, then the gate |
 | Faceted silhouette (jaw, ears, fingers) | Export at subdivision level 1 or higher | Clean check: faceting |
 | Colour step along a texture-tile border (neck, hips, thighs) | Match colour across tiles in the bake | Clean check: tile seams |
-| Accessories, tear streaks or a hairline painted onto skin | Exclude them from the projection and fill from neighbouring skin on the surface | Clean check: spurious edges; reviewer |
+| Accessories, tear streaks or a hairline painted onto skin | Exclude them from the projection and fill from neighbouring skin on the surface. Keep face markings the reference art really shows (`wrap.py` `face_paint=keep`): removing designed markings cost about 0.01 of face likeness on a character that has them | Clean check: spurious edges; reviewer |
 | Lighting painted into the skin (shadows under hair, dark creases) | De-light the bake against the mesh's normals and occlusion | Clean check: baked lighting |
 | Garment ghosts or blotches where clothes or hair were removed | Fill from surrounding projected skin, not a flat base-skin colour | Reviewer |
 | Grey or wrong-coloured irises; matte corneas | Set the iris colour from the art on the eye shader; keep the cornea glossy and clear | Clean check: eyes and materials |
