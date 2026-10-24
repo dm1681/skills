@@ -18,6 +18,9 @@ Every command prints one JSON object to stdout.
   tripo.py segment (MODEL | --task ID) --out DIR [--seg-model M] [--granularity G] [--no-split] [--ref-image I]
   tripo.py complete --task SEGMENT_TASK --out DIR [--part NAME ...] [--mode ai_completion|quick_cap]
   tripo.py import MODEL --out DIR         normalise an external mesh; reports normalize_scale
+  tripo.py rig-check (MODEL | --task ID) --out DIR     output.riggable and the suggested rig_type
+  tripo.py rig (MODEL | --task ID) --out DIR [rig options]
+  tripo.py retarget --task RIG_TASK --out DIR [--animation PRESET ...] [--in-place]
   tripo.py task TASK_ID --out DIR         resume: poll an existing task and download it
 
 Options (generation):
@@ -40,6 +43,16 @@ Options (texture):
   --text T [--style-image I] | --image I | --front F --left L [--back B] [--right R]
   --texture-model V (default v3.0-20250812) --texture-quality Q --texture-seed N
   --alignment original_image|geometry  --part NAME ...  --no-pbr  --no-bake  --no-delight
+Options (rig, retarget):
+  --rig-model V            v3.0-20260909 (default; humanoids) | v1.0-20240301 (biped, 90+
+                           presets) | v2.5-20260210 (creatures)
+  --rig-type T             biped (default) | quadruped | hexapod | octopod | avian | serpentine
+                           | aquatic | others
+  --spec S                 biped skeleton convention: unity (default) | mixamo | actorcore |
+                           unreal | vrm | tripo
+  --animation PRESET       repeat up to 5 (default preset:idle); v2.5/v3.0 rigs know preset:idle,
+                           walk, run, dive, climb, jump, slash, shoot, hurt, fall, turn
+  --out-format F           fbx (default) | glb
 Options (all):
   --ledger FILE            append one JSON line per call: endpoint, task, status, credits
   --timeout SEC            polling limit (default 1200)
@@ -57,9 +70,11 @@ Each call spends credits; `balance` first. Charged in October 2026 (credits_cons
 image-to-model or multiview-to-model with detailed texture 40 (standard geometry) or 60
 (--geometry-quality detailed); texture 20; segment 40; complete 50; edit-multiview 15;
 image-to-multiview 10; image-to-image 10 (chat_image_2.5_sunburst, quality medium) or 5
-(seedream_v5); import 0.
-Content moderation runs at submission (code 2008): a rejected input costs nothing.
-Record the rejection and move on; never edit an image to get it past moderation.
+(seedream_v5); import 0. Rig and retarget: the docs' examples show rig-check 0, rig 25,
+retarget 10; record what the ledger shows.
+Content moderation runs at submission (code 2008): a rejected input costs nothing, and
+it is not deterministic, so an identical resubmission sometimes passes. Never edit an
+image to get it past moderation.
 Segment re-unwraps every part and re-bakes its textures at 64-1024 px; texture with
 --part keeps geometry and UVs and replaces only that part's maps (vertex order changes).
 """
@@ -393,6 +408,29 @@ def import_model(a):
                   {"model": provenance(a.model_file)}, Path(a.model_file).stem + "_import")
 
 
+def rig_check(a):
+    src, inputs, stem = model_source(a)
+    return submit(a, "/animations/rig-check", {"input": src}, inputs, stem + "_rigcheck")
+
+
+def rig(a):
+    src, inputs, stem = model_source(a)
+    body = {"input": src, "model": a.rig_model, "rig_type": a.rig_type, "out_format": a.out_format}
+    if a.rig_type == "biped":
+        body["spec"] = a.spec
+    return submit(a, "/animations/rig", body, inputs, stem + "_rig")
+
+
+def retarget(a):
+    animations = a.animation or ["preset:idle"]
+    if len(animations) > 5:
+        raise TripoError("retarget takes at most 5 animations per call")
+    body = {"input": a.task, "out_format": a.out_format, "animate_in_place": a.in_place}
+    body.update({"animation": animations[0]} if len(animations) == 1 else {"animations": animations})
+    return submit(a, "/animations/retarget", body, {"rig_task": a.task},
+                  "anim_" + a.task.replace("task_", "")[:8])
+
+
 def ledger(path, cmd, out):
     """One line per call, so a budget can be checked without opening every record."""
     line = {"time": dt.datetime.now().isoformat(timespec="seconds"), "cmd": cmd,
@@ -429,9 +467,21 @@ def main():
     em.add_argument("--edit", action="append", required=True, metavar="VIEW=PROMPT")
     tx = sub.add_parser("texture")
     sg = sub.add_parser("segment")
-    for p in (tx, sg):
+    rc = sub.add_parser("rig-check")
+    rg = sub.add_parser("rig")
+    for p in (tx, sg, rc, rg):
         p.add_argument("model_file", nargs="?")
         p.add_argument("--task")
+    rg.add_argument("--rig-model", default="v3.0-20260909")
+    rg.add_argument("--rig-type", default="biped", choices=("biped", "quadruped", "hexapod", "octopod",
+                                                           "avian", "serpentine", "aquatic", "others"))
+    rg.add_argument("--spec", default="unity", choices=("unity", "mixamo", "actorcore", "unreal", "vrm", "tripo"))
+    rt = sub.add_parser("retarget")
+    rt.add_argument("--task", required=True, help="the rig task id")
+    rt.add_argument("--animation", action="append", help="a preset id; repeat up to 5 (default preset:idle)")
+    rt.add_argument("--in-place", action="store_true", help="play the animation without displacement")
+    for p in (rg, rt):
+        p.add_argument("--out-format", default="fbx", choices=("fbx", "glb"))
     tx.add_argument("--text")
     tx.add_argument("--style-image")
     tx.add_argument("--image")
@@ -457,7 +507,7 @@ def main():
     im.add_argument("model_file")
     t = sub.add_parser("task")
     t.add_argument("task_id")
-    spending = (i, m, ii, imv, em, tx, sg, cp, im, t)
+    spending = (i, m, ii, imv, em, tx, sg, cp, im, rc, rg, rt, t)
     for p in spending:
         p.add_argument("--out", required=True)
         p.add_argument("--timeout", type=int, default=1200)
@@ -477,7 +527,8 @@ def main():
     a = ap.parse_args()
     run = {"image-to-model": generate, "multiview-to-model": generate, "image-to-image": image_to_image,
            "image-to-multiview": image_to_multiview, "edit-multiview": edit_multiview,
-           "texture": texture, "segment": segment, "complete": complete, "import": import_model}
+           "texture": texture, "segment": segment, "complete": complete, "import": import_model,
+           "rig-check": rig_check, "rig": rig, "retarget": retarget}
     try:
         if a.cmd == "balance":
             out = balance()
@@ -493,8 +544,9 @@ def main():
         if "code 2008" in str(e):
             # Rejected at submission, so nothing was charged. Record it and move on:
             # never edit an image to get it past moderation.
-            out["hint"] = ("content policy rejected the input (no credits charged): record the "
-                           "rejection and move on; regenerating in Tripo Studio is a manual step")
+            out["hint"] = ("content policy rejected the input (no credits charged). An identical "
+                           "resubmission sometimes passes; never edit the image. If it keeps failing, "
+                           "regenerating in Tripo Studio is a manual step")
         if getattr(a, "ledger", None):
             ledger(a.ledger, a.cmd, {**out, "status": "rejected" if "code 2008" in str(e) else "error",
                                      "credits_consumed": 0})

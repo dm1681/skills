@@ -1,7 +1,7 @@
 ---
 name: character-measurement
 description: Measure a 3D character against its reference art and gate each pipeline stage on scores instead of eyeballing - silhouette, proportions, face likeness at full-body and head scale, colour, and before/after regressions, with evidence recorded per run. Use when building or improving a 3D character from reference images, judging whether a render matches its reference, checking a cleanup, texture or rig pass for regressions, or dispatching specialist agents (shape, face, colour, texture, materials, hair, rig, lighting, scene) on a character asset.
-version: 0.5.0
+version: 0.6.0
 ---
 
 # Character measurement
@@ -87,7 +87,7 @@ inline metadata. Every command prints one JSON object to stdout.
 | `measure.py` | `compare` (face tiers 1 and 4), `diff` (LPIPS heatmap), `calibrate` (face). |
 | `silhouette.py` | `matte`, `landmarks`, `compare` (IoU, boundary, proportions), `calibrate` (shape fail lines). |
 | `color.py` | Per-region colour difference (report-only). |
-| `tripo.py` | Drive the Tripo API with provenance beside every result: generate a mesh (image or multiview input), edit images (image-to-image, image-to-multiview, edit-multiview), and run mesh operations (texture, segment, complete, import); `--ledger` logs credits per call. Key from `TRIPO_API_KEY`. Spends credits. |
+| `tripo.py` | Drive the Tripo API with provenance beside every result: generate a mesh (image or multiview input), edit images (image-to-image, image-to-multiview, edit-multiview), run mesh operations (texture, segment, complete, import), and rig and animate a model (rig-check, rig, retarget with presets such as idle); `--ledger` logs credits per call. Key from `TRIPO_API_KEY`. Spends credits. |
 | `sweep.py` | Shape work: one parameterised edit, many variants per call; render-free checks, gate-camera region crops, visible back faces and a paired face screen, then one contact sheet. |
 | `check.py` | Render-free pass lines for an edit against its base (moves outside the region, new flips, slivers, creases, holes, self-intersections, target distance). |
 | `face_screen.py` | Seconds-scale stand-in for the gate's face check: footprint test, then paired tier-1 scores. |
