@@ -46,7 +46,10 @@ what the gates judge; the reference art is what they are judged against.
    `FAIL` or `LOOKALIKE`, not `PENDING_MANUAL`.
 5. **Act on the verdict** using `summary.json` -> `next`, which applies the
    escalation rules mechanically. To improve the asset, dispatch specialists per
-   [references/specialists.md](references/specialists.md).
+   [references/specialists.md](references/specialists.md). To move one region
+   of the mesh toward the references (a `LOOKALIKE` face, a silhouette short of
+   tolerance) without remeshing, use `scripts/fit.py` per
+   [references/fitting.md](references/fitting.md), then gate its output.
 6. **Report** the verdict, the stage folder, the face tier of each face score, and
    which gates stayed `REPORT` and why.
 
@@ -90,6 +93,7 @@ inline metadata. Every command prints one JSON object to stdout.
 | `face_screen.py` | Seconds-scale stand-in for the gate's face check: footprint test, then paired tier-1 scores. |
 | `patch.py` | Topology repair under the patch contract: `select` declares the faces, `fill` rebuilds them (height field or 3D fill, own UV island and textures) with every byte outside identical, `sweep` renders and ranks fill variants, `masks` writes the gate's target masks, `stitch` joins a separately generated part onto the character at seam planes. |
 | `selftest_patch.py` | Synthetic end-to-end check of `patch.py` and the patch contract. |
+| `fit.py` | `run`, `region`, `selftest`, `setup`, `convert`: deform a region of a GLB toward the references by differentiable rendering (DRTK, MIT), through the gate's cameras. Topology, UVs and textures stay byte-identical. |
 
 For shape work between gates, spend one turn per idea, not per attempt: see
 [references/sweeps.md](references/sweeps.md). For flaps, folds, shards, blobs and
