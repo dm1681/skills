@@ -180,8 +180,12 @@ def main():
     frames_dir.mkdir(exist_ok=True)
     load(a.model)
     scene = bpy.context.scene
-    meshes = [o for o in scene.objects if o.type == "MESH"]
     arms = [o for o in scene.objects if o.type == "ARMATURE"]
+    # The glTF importer adds a display mesh for bones (an icosphere): not part of the character.
+    shapes = {pb.custom_shape for arm in arms for pb in arm.pose.bones if pb.custom_shape}
+    for shape in shapes:
+        bpy.data.objects.remove(shape, do_unlink=True)
+    meshes = [o for o in scene.objects if o.type == "MESH"]
     if not meshes:
         raise SystemExit("preview.py: the model has no meshes")
     action, (f0, f1) = find_action(arms, scene)

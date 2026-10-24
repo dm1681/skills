@@ -13,8 +13,10 @@ outputs by modification time and content, never by a script's success message.
 | Generate | `uv run CM/scripts/tripo.py image-to-model REF --geometry-quality detailed --out RUN/gen --ledger RUN/ledger.jsonl` | Exports face +X |
 | Generate from views | `tripo.py multiview-to-model --front F --left L [--back B] [--right R] --out ...` | `left` means the character's left side |
 | Check the model can be rigged | `tripo.py rig-check --task GEN_TASK --out RUN/rig` | `output.riggable`, suggested `rig_type` |
-| Rig | `tripo.py rig --task GEN_TASK --spec unity --out-format fbx --out RUN/rig` | `--spec` is the engine convention from the brief |
-| Animate | `tripo.py retarget --task RIG_TASK --animation preset:idle --out-format fbx --out RUN/rig` | Up to 5 presets per call: idle, walk, run, dive, climb, jump, slash, shoot, hurt, fall, turn |
+| Rig | `tripo.py rig --task GEN_TASK --spec unity --out-format glb --out RUN/rig` | `--spec` is the engine convention from the brief. Ask for GLB: Tripo's FBX embeds its textures without file extensions |
+| Animate | `tripo.py retarget --task RIG_TASK --animation preset:idle --out-format glb --out RUN/rig` | Up to 5 presets per call: idle, walk, run, dive, climb, jump, slash, shoot, hurt, fall, turn |
+| Repair rig materials | `python CB/scripts/fix_rig_materials.py RIGGED.glb GENERATED.glb OUT.glb` | Always, after rig or retarget. Tripo puts the colour map in the normal-map slot and drops metallic-roughness, which wrecks lit renders and every likeness score. Afterwards the scores matched the unrigged model exactly |
+| Engine FBX | `blender -b --factory-startup -P CB/scripts/export_fbx.py -- REPAIRED.glb OUT.fbx` | From the repaired GLB, never Tripo's FBX |
 | Retexture parts | `tripo.py texture --task T --part NAME ...` | Keeps geometry and UVs; the only texture call that does |
 | Gate | `uv run CM/scripts/gate.py plan CONFIG`, then `gate.py run CONFIG --stage STAGE --mesh MESH --run RUN [--prev STAGE_DIR] [--front-axis=+X]`, then `gate.py finalize STAGE_DIR` | Read CM's `SKILL.md` before the first gate |
 | Face screen | `uv run CM/scripts/face_screen.py ...` | Seconds; pairs candidates with shared camera jitter |

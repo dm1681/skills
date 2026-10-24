@@ -73,6 +73,9 @@ image-to-multiview 10; image-to-image 10 (chat_image_2.5_sunburst, quality mediu
 (seedream_v5); import 0; rig-check 0; rig 25; retarget 10 (one preset). A rigged or
 retargeted FBX keeps the +X facing and Tripo's scale (about 1 m tall); the v3.0 rig
 with --spec unity names its bones the Unity Humanoid way (Hips, Left_UpperArm, ...).
+Rig and retarget outputs put the base-colour image in the normal-map slot and drop
+the metallic-roughness map: repair them (character-builder's fix_rig_materials.py)
+before rendering or gating, or lit renders come out dark and blotchy.
 Content moderation runs at submission (code 2008): a rejected input costs nothing, and
 it is not deterministic, so an identical resubmission sometimes passes. Never edit an
 image to get it past moderation.

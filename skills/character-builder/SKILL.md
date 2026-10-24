@@ -59,9 +59,12 @@ these three; anything else means work continues.
    and run the full gate at milestones only. Keep a change only when it beats the
    best so far by more than the noise and the sheet looks better. Done when the
    acceptance holds or the plateau rule fires.
-6. **Rig and animate.** Rig the kept model and add the brief's animations. Done
-   when `scripts/preview.py` shows every animation moving and the rest pose still
-   passes the gate's regression check against the kept model.
+6. **Rig and animate.** Rig the kept model and add the brief's animations, as GLB.
+   Repair the result with `scripts/fix_rig_materials.py` (Tripo's rig output puts
+   the colour map in the normal-map slot), then write the engine FBX from the
+   repaired GLB with `scripts/export_fbx.py`. Done when `scripts/preview.py` shows
+   every animation moving with a humanoid skeleton, and the repaired GLB's gate
+   scores match the kept model's within noise.
 7. **Report.** Final sheet, the files, scores (naming every gate that stayed
    `REPORT`), credits and hours spent, the "Defaulted" list and the next steps you
    recommend. Set the end state, send the sheet, notify the user once.
@@ -81,6 +84,8 @@ these three; anything else means work continues.
 |---|---|
 | `scripts/report.py` | Milestone sheet (reference beside the gate renders and overlay, scores in plain words) and the matching `status.md` section. |
 | `scripts/preview.py` | Inside Blender: frames of each animation and a turntable of a rigged FBX or GLB as one sheet, plus a check that the animation moves and a list of the bones. |
+| `scripts/fix_rig_materials.py` | Restores a rigged GLB's normal and metallic-roughness maps from the GLB it was rigged from (standard library only). |
+| `scripts/export_fbx.py` | Inside Blender: an engine-ready FBX (armature, mesh, animation, embedded textures) from a rigged GLB. |
 
 Generation, rigging and measuring run on the `character-measurement` skill's
 scripts (`tripo.py`, `gate.py`, `sweep.py`, `face_screen.py`, `check.py`,

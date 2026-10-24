@@ -15,6 +15,9 @@ All notable changes to this repository are documented here. Versions follow
   ends cleanly. `report.py` writes milestone sheets and `status.md`;
   `preview.py` renders animation frames and a turntable in Blender and checks
   that the animation moves and the bones map to a humanoid.
+  `fix_rig_materials.py` repairs Tripo's rig output, which puts the colour map
+  in the normal-map slot and drops metallic-roughness; `export_fbx.py` writes
+  the engine FBX from the repaired GLB.
 - `character-measurement` 0.6.0: `tripo.py rig-check`, `rig` and `retarget`
   (Tripo V3 auto-rig and animation presets, Unity skeleton by default); the
   2008 hint says an identical resubmission sometimes passes. Merges the
