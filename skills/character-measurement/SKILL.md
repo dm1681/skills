@@ -1,7 +1,7 @@
 ---
 name: character-measurement
 description: Measure a 3D character against its reference art and gate each pipeline stage on scores instead of eyeballing - silhouette, proportions, face likeness at full-body and head scale, colour, and before/after regressions, with evidence recorded per run. Use when building or improving a 3D character from reference images, judging whether a render matches its reference, checking a cleanup, texture or rig pass for regressions, or dispatching specialist agents (shape, face, colour, texture, materials, hair, rig, lighting, scene) on a character asset.
-version: 0.3.0
+version: 0.5.0
 ---
 
 # Character measurement
@@ -85,6 +85,16 @@ inline metadata. Every command prints one JSON object to stdout.
 | `silhouette.py` | `matte`, `landmarks`, `compare` (IoU, boundary, proportions), `calibrate` (shape fail lines). |
 | `color.py` | Per-region colour difference (report-only). |
 | `tripo.py` | Drive the Tripo API with provenance beside every result: generate a mesh (image or multiview input), edit images (image-to-image, image-to-multiview, edit-multiview), and run mesh operations (texture, segment, complete, import); `--ledger` logs credits per call. Key from `TRIPO_API_KEY`. Spends credits. |
+| `sweep.py` | Shape work: one parameterised edit, many variants per call; render-free checks, gate-camera region crops, visible back faces and a paired face screen, then one contact sheet. |
+| `check.py` | Render-free pass lines for an edit against its base (moves outside the region, new flips, slivers, creases, holes, self-intersections, target distance). |
+| `face_screen.py` | Seconds-scale stand-in for the gate's face check: footprint test, then paired tier-1 scores. |
+| `patch.py` | Topology repair under the patch contract: `select` declares the faces, `fill` rebuilds them (height field or 3D fill, own UV island and textures) with every byte outside identical, `sweep` renders and ranks fill variants, `masks` writes the gate's target masks, `stitch` joins a separately generated part onto the character at seam planes. |
+| `selftest_patch.py` | Synthetic end-to-end check of `patch.py` and the patch contract. |
+
+For shape work between gates, spend one turn per idea, not per attempt: see
+[references/sweeps.md](references/sweeps.md). For flaps, folds, shards, blobs and
+holes, which vertex moves cannot remove, see
+[references/patches.md](references/patches.md).
 
 Shots, views, the pose caveat and Blender setup:
 [references/rendering.md](references/rendering.md). Evidence layout and JSON

@@ -11,8 +11,11 @@
                                 write it with "=": argparse reads a bare -Y as a flag
   --res WxH                     default 1024x1024
   --lens MM                     default 85
-  --look studio|clay|flat       studio = file materials + fixed light rig;
-                                clay = geometry only; flat = unlit base colour
+  --look studio|clay|flat|backface
+                                studio = file materials + fixed light rig;
+                                clay = geometry only; flat = unlit base colour;
+                                backface = front faces grey, back faces red (any
+                                red pixel is a fold or hole seen from this camera)
   --samples N                   default 64
   --tag NAME                    output prefix (default: model file stem)
 
@@ -26,6 +29,9 @@
                                 (default 0.5); the camera never tilts
 
   head framing
+  --head-pivot X,Y              orbit centre for head views in the rig frame (default:
+                                the median of the head band). Pass the previous
+                                stage's value so a face edit cannot move the camera.
   --head-z TOP,CHIN             head top and chin as fractions of character height.
                                 Without it a 7.5-heads default is used and the JSON
                                 says so -- pass keypoint-derived values (gate.py does).
@@ -68,13 +74,14 @@ def parse():
     ap.add_argument("--front-axis", choices=tuple(FRONT_ROT), default="-Y")
     ap.add_argument("--res", default="1024x1024")
     ap.add_argument("--lens", type=float, default=85.0)
-    ap.add_argument("--look", choices=("studio", "clay", "flat"), default="studio")
+    ap.add_argument("--look", choices=("studio", "clay", "flat", "backface"), default="studio")
     ap.add_argument("--samples", type=int, default=64)
     ap.add_argument("--tag")
     ap.add_argument("--target-bbox")
     ap.add_argument("--fill", type=float, default=0.9)
     ap.add_argument("--cam-height", type=float, default=0.5)
     ap.add_argument("--head-z")
+    ap.add_argument("--head-pivot")
     ap.add_argument("--head-fill", type=float, default=0.6)
     a = ap.parse_args(argv)
     a.res = tuple(int(v) for v in a.res.lower().split("x"))
@@ -181,6 +188,21 @@ def apply_look(sc, look):
         for o in render_meshes(sc):
             o.data.materials.clear()
             o.data.materials.append(clay)
+    elif look == "backface":
+        m = mat("CM_backface")
+        nt = m.node_tree
+        out = next(n for n in nt.nodes if n.type == "OUTPUT_MATERIAL")
+        geo = nt.nodes.new("ShaderNodeNewGeometry")
+        mix = nt.nodes.new("ShaderNodeMixRGB")
+        mix.inputs[1].default_value = (0.55, 0.55, 0.57, 1)
+        mix.inputs[2].default_value = (1.0, 0.0, 0.0, 1)
+        em = nt.nodes.new("ShaderNodeEmission")
+        nt.links.new(geo.outputs["Backfacing"], mix.inputs[0])
+        nt.links.new(mix.outputs["Color"], em.inputs["Color"])
+        nt.links.new(em.outputs["Emission"], out.inputs["Surface"])
+        for o in render_meshes(sc):
+            o.data.materials.clear()
+            o.data.materials.append(m)
     elif look == "flat":
         for o in render_meshes(sc):
             for m in o.data.materials:
@@ -203,7 +225,7 @@ def setup_render(sc, a):
     world = bpy.data.worlds.new("CM_world")
     world.use_nodes = True
     world.node_tree.nodes["Background"].inputs[0].default_value = \
-        (0, 0, 0, 1) if a.look == "flat" else (0.05, 0.05, 0.06, 1)
+        (0, 0, 0, 1) if a.look in ("flat", "backface") else (0.05, 0.05, 0.06, 1)
     sc.world = world
     sc.render.engine = "CYCLES"
     try:
@@ -271,7 +293,7 @@ class Rig:
             rx, ry = x * math.cos(a) - y * math.sin(a), x * math.sin(a) + y * math.cos(a)
             ob.location = Vector((px, py, zc)) + Vector((rx, ry, z)) * k
             ob.rotation_euler = Vector((rx, ry, z)).to_track_quat("Z", "Y").to_euler()
-            ob.data.energy = 0.0 if look == "flat" else energy * k * k
+            ob.data.energy = 0.0 if look in ("flat", "backface") else energy * k * k
             ob.data.size = 3.0 * k
         bpy.context.view_layer.update()
 
@@ -325,12 +347,13 @@ def solve_fullbody(rig, view, V, a, target):
             "residual_px": err, "target_px": {"top": T, "bottom": B, "center_x": CX}}
 
 
-def frame_head(rig, view, V, a, head_z):
+def frame_head(rig, view, V, a, head_z, pivot=None):
     top_n, chin_n = head_z
     z_top, z_chin = top_n * TARGET_H, chin_n * TARGET_H
     head_h = z_top - z_chin
-    band = V[(V[:, 2] >= z_chin) & (V[:, 2] <= z_top)]
-    pivot = (float(np.median(band[:, 0])), float(np.median(band[:, 1])))
+    if pivot is None:
+        band = V[(V[:, 2] >= z_chin) & (V[:, 2] <= z_top)]
+        pivot = (float(np.median(band[:, 0])), float(np.median(band[:, 1])))
     F = head_h / a.head_fill
     zc = z_top + HEAD_TOP_MARGIN * F - F / 2
     d = (F / 2) / ((SENSOR_H / 2) / a.lens)
@@ -377,9 +400,10 @@ def main():
             if max(abs(v) for v in shot["residual_px"].values()) > 1.0:
                 raise SystemExit(f"camera solve did not converge for {view}: {shot['residual_px']}")
         else:
-            shot = frame_head(rig, view, V, a, head_z)
+            pivot = tuple(float(v) for v in a.head_pivot.split(",")) if a.head_pivot else None
+            shot = frame_head(rig, view, V, a, head_z, pivot)
         cd = rig.cam.data
-        shot.update({"shift_x": round(cd.shift_x, 6), "shift_y": round(cd.shift_y, 6),
+        shot.update({"res": list(a.res), "shift_x": round(cd.shift_x, 6), "shift_y": round(cd.shift_y, 6),
                      "location": [round(v, 4) for v in rig.cam.location],
                      "azimuth_deg": azimuth(view)})
         path = os.path.join(os.path.abspath(a.outdir), f"{a.tag}_{a.mode}_{view}.png")
@@ -389,10 +413,17 @@ def main():
         info["views"][view] = shot
         print("[RC]", path)
     js = os.path.join(os.path.abspath(a.outdir), f"{a.tag}_{a.mode}.json")
+    if os.path.exists(js):
+        # Several invocations can share a tag (front and back full-body shots at
+        # different resolutions): keep every view's camera, newest wins per view.
+        with open(js) as f:
+            old = json.load(f)
+        info["views"] = {**old.get("views", {}), **info["views"]}
     with open(js, "w") as f:
         json.dump(info, f, indent=2)
     print("[RC] JSON", js)
     print("[RC] DONE")
 
 
-main()
+if __name__ == "__main__":   # imported by blender_server.py without running
+    main()

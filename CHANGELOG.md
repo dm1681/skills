@@ -23,6 +23,34 @@ All notable changes to this repository are documented here. Versions follow
   through the Tripo API (V3, image or multiview input), downloads them before
   their URLs expire, and records provenance (input hashes, parameters, seeds,
   credits); `gate.py run --front-axis` covers its X-forward exports.
+  A shape-edit harness cuts the agent's inner loop from minutes to seconds:
+  - `check.py`: render-free, differential pass lines.
+  - `blender_server.py`: a resident Blender with gate-camera renders and
+    visibility queries.
+  - `face_screen.py`: a footprint test plus a paired tier-1 score. It matched
+    the full gate on a real pair: 0.1241 vs 0.1242.
+  - `sweep.py`: one parameterised edit, many variants, one contact sheet.
+  The gate also reuses the previous stage's head framing, so a face edit no
+  longer moves the head cameras, and full-body back renders no longer
+  overwrite the front camera's sidecar.
+  A patch contract handles topology repair (`patch.py`, `patchkit.py`):
+  - `select` declares the faces to rebuild with a recipe (chart regions, the
+    gate cameras' visible back faces, floods, height, colour and thickness
+    filters) and reports whether the rim projects cleanly.
+  - `fill` deletes them and rebuilds the region as a height field over a
+    cylinder or plane, or as a 3D hole fill. It fairs the fill with the kept
+    one-ring, optionally pulls it onto a target surface, and re-bakes texture
+    into its own primitive and material.
+  - `sweep` ranks fill variants with gate-camera crops and the face screen.
+  - Outside the patch every byte stays identical. `check.py --patch` verifies
+    this, judging openings, creases and slivers on the position-welded mesh.
+  - On a real character it removed two temple shards: visible back-face pixels
+    fell from 3,305 to 868, the face screen held, and the contract passed.
+  - `stitch` joins a separately generated part (a torso, an arm) onto the
+    character at seam planes. It cuts the part exactly, removes the replaced
+    region with a smoothed rim, and bridges the rims with faired, texture-blended
+    bands.
+
 
 - `--rea` and a dashboard row for [REA](https://github.com/morluto/rea), an
   external tool. It runs REA's own setup (`npx -y rea-agents@6.4.0 setup`),
