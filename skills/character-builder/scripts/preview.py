@@ -1,7 +1,11 @@
 """Render a rigged character's animation frames and a turntable as one sheet.
 
   blender -b --factory-startup -P preview.py -- MODEL OUT.png [--frames 8] [--turntable 8]
-          [--size 512] [--front-axis -Y]
+          [--size 512] [--front-axis -Y] [--anim MOTION.fbx]
+
+--anim plays the action of another file on the model's armature (same bone names, e.g.
+an existing idle clip for the same skeleton family); without it the model's own action
+plays.
 
 MODEL is an FBX or GLB. Row one of the sheet holds animation frames from the front,
 spread evenly over the action; row two holds turntable views at the first frame.
@@ -24,7 +28,7 @@ from mathutils import Vector
 FRONT = {"-Y": (0, -1, 0), "+Y": (0, 1, 0), "-X": (-1, 0, 0), "+X": (1, 0, 0)}
 # Unity Humanoid's required bones, matched loosely against common naming schemes.
 REQUIRED = {
-    "Hips": ("hips", "pelvis"), "Spine": ("spine",), "Head": ("head",),
+    "Hips": ("hips", "pelvis"), "Spine": ("spine", "spine01"), "Head": ("head",),
     "LeftUpperArm": ("leftupperarm", "leftarm", "l_upperarm", "upperarm_l", "arm_l"),
     "RightUpperArm": ("rightupperarm", "rightarm", "r_upperarm", "upperarm_r", "arm_r"),
     "LeftLowerArm": ("leftlowerarm", "leftforearm", "l_forearm", "forearm_l", "lowerarm_l"),
@@ -47,19 +51,59 @@ def args():
     ap.add_argument("--turntable", type=int, default=8)
     ap.add_argument("--size", type=int, default=512)
     ap.add_argument("--front-axis", default="-Y", choices=tuple(FRONT))
+    ap.add_argument("--anim", help="FBX or GLB whose action plays on the model's armature")
     return ap.parse_args(argv)
+
+
+def import_any(path):
+    path = str(Path(path).resolve())
+    if path.lower().endswith(".fbx"):
+        bpy.ops.import_scene.fbx(filepath=path)
+    else:
+        bpy.ops.import_scene.gltf(filepath=path)
+
+
+def mesh_height(meshes, scene, frame):
+    scene.frame_set(int(round(frame)))
+    dg = bpy.context.evaluated_depsgraph_get()
+    zs = [(o.evaluated_get(dg).matrix_world @ Vector(c)).z for o in meshes for c in o.evaluated_get(dg).bound_box]
+    return max(zs) - min(zs)
+
+
+def borrow_action(path, arms, meshes, scene):
+    """Import MOTION, keep its longest action, delete its objects, play it on the model.
+    Motion files often keep their axis fix on the armature object (e.g. a 90 degree X
+    rotation from a Y-up export) and key the root bone against it; when the model's
+    armature lacks that rotation the borrowed motion lays the character down, so the
+    motion's object rotation is adopted whenever that keeps the character upright."""
+    objs, acts = set(bpy.data.objects), set(bpy.data.actions)
+    standing = mesh_height(meshes, scene, scene.frame_current)
+    import_any(path)
+    new_acts = [x for x in bpy.data.actions if x not in acts]
+    new_arms = [o for o in bpy.data.objects if o not in objs and o.type == "ARMATURE"]
+    if not new_acts or not arms:
+        raise SystemExit("preview.py: --anim file has no action, or the model has no armature")
+    act = max(new_acts, key=lambda x: x.frame_range[1] - x.frame_range[0])
+    act.use_fake_user = True
+    motion_rot = new_arms[0].rotation_euler.copy() if new_arms else None
+    for o in [o for o in bpy.data.objects if o not in objs]:
+        bpy.data.objects.remove(o, do_unlink=True)
+    arm = arms[0]
+    ad = arm.animation_data_create()
+    ad.action = act
+    if getattr(ad, "action_slot", "n/a") is None and getattr(act, "slots", None):
+        ad.action_slot = act.slots[0]
+    if motion_rot is not None and mesh_height(meshes, scene, act.frame_range[0]) < 0.7 * standing:
+        arm.rotation_mode = "XYZ"
+        arm.rotation_euler = motion_rot
+    return act
 
 
 def load(model):
     bpy.ops.wm.read_factory_settings(use_empty=True)
-    path = str(Path(model).resolve())
-    ext = Path(model).suffix.lower()
-    if ext == ".fbx":
-        bpy.ops.import_scene.fbx(filepath=path)
-    elif ext in (".glb", ".gltf"):
-        bpy.ops.import_scene.gltf(filepath=path)
-    else:
-        raise SystemExit(f"preview.py: unsupported model type {ext}")
+    if Path(model).suffix.lower() not in (".fbx", ".glb", ".gltf"):
+        raise SystemExit(f"preview.py: unsupported model type {Path(model).suffix}")
+    import_any(model)
 
 
 def find_action(arms, scene):
@@ -188,6 +232,8 @@ def main():
     meshes = [o for o in scene.objects if o.type == "MESH"]
     if not meshes:
         raise SystemExit("preview.py: the model has no meshes")
+    if a.anim:
+        borrow_action(a.anim, arms, meshes, scene)
     action, (f0, f1) = find_action(arms, scene)
     frames = sorted({int(round(f)) for f in np.linspace(f0, f1, max(1, a.frames))}) if action else [int(f0)]
 

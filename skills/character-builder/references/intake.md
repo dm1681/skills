@@ -17,6 +17,10 @@ all questions in one message, with the default as the recommended answer:
 which reference governs the face, the deliverable, a naked or as-drawn base, and
 the budget.
 
+The skill's own defaults assume a character seen up close (`face-rig`, judged at
+`inspect` scale). When the project names no rig-ready base tool, fall back to
+`rigged-animated` and say so in `defaulted`.
+
 ## Template
 
 ```yaml
@@ -28,8 +32,11 @@ references:
                                   # each one adds gates (see character-measurement)
   governs_face: full_body_front   # which reference wins when they disagree
 deliverable:
-  kind: rigged-animated           # likeness-only | rigged-animated | face-rig
-  animations: [preset:idle]       # up to 5 presets (see tools.md)
+  kind: face-rig                  # face-rig (clean base) | rigged-animated | likeness-only
+  rig_base: auto                  # face-rig: a base character file, or auto (neutral
+                                  # female/male by the art; toon base for cartoon proportions)
+  animations: [preset:idle]       # rigged-animated: Tripo presets; face-rig: clip files
+                                  # for the base's skeleton (the project's defaults name them)
   base: as-drawn                  # as-drawn | naked (a clothing layer comes later)
   formats: [fbx, glb]
   skeleton: unity                 # the engine convention: unity | mixamo | unreal | vrm
@@ -37,6 +44,8 @@ deliverable:
 acceptance:
   silhouette_iou: report          # a number only when the user has set one
   face_tier1: pass-if-calibrated  # otherwise report
+  clean: pass                     # clean.py: no hard FAIL, no confirmed finding of severity >= 2
+  display: inspect                # the viewing scale clean.py judges at: inspect | desk
   visual: verifier-agrees         # a fresh agent compares the final sheet with the art
 budget:
   credits: 300
@@ -53,9 +62,10 @@ defaulted: []                     # field: source, for every value from steps 3-
   brief.yaml
   status.md        # first line: WORKING | DONE | STOPPED | WAITING
   ledger.jsonl     # every paid call (tripo.py --ledger)
-  gen/  rig/  work/
+  gen/  wrap/  cc5/  rig/  work/
   sheets/          # one PNG per milestone (report.py)
-  gates/           # or the gate config's evidence root: stage folders per milestone
+  gates/           # or the gate config's evidence root: stage folders per milestone,
+                   # each with the gate's summary.json and clean.py's clean/ folder
 ```
 
 The build root comes from the project's defaults. Without one, use
@@ -67,7 +77,7 @@ The build root comes from the project's defaults. Without one, use
 WORKING
 # <character> — run <run>
 Started 2026-01-01 10:00, budget 300 credits / 8 h. Spent: 60 credits, 0.6 h.
-Route: rigged-animated through image-to-3D, auto-rig, idle preset.
+Route: face-rig through image-to-3D source, clean base wrap, CC5 morph and export.
 
 ## Defaulted
 - base: as-drawn (skill default)

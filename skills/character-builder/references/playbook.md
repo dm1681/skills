@@ -1,17 +1,24 @@
 # Playbook
 
 What has worked when building characters from reference art, and what has not.
-Decide by situation: the deliverable, the art, the gap the gates and the sheet
+Decide by situation: the deliverable, the art, the gap the checks and the sheet
 show.
 
 ## Principles
 
+- **Clean at close range is not optional.** A character the user looks at up
+  close all day must hold up at inspection distance. Likeness never excuses holes,
+  faceting, seams, painted-on shading, smears or dead eyes.
 - **The generator sets the likeness ceiling.** Spend effort on the input and the
   generator settings before any edit loop. In past builds, a day of edit loops
   moved a face score by about its own noise, while a better generation (finer
   geometry, or a head made from real head views) moved it ten times further.
-- **Regenerate rather than polish** when the gap is large. Polish only what a new
-  generation will not fix.
+- **Image-to-3D output is never clean by construction.** It is a lumpy isosurface
+  of about a million triangles, with lighting painted into the texture, painted-on
+  eyes and teeth, and hair fused into a shell. Use it as the shape and colour
+  source; build the deliverable on a clean base.
+- **Regenerate rather than polish** when the likeness gap is large. Polish only
+  what a new generation will not fix.
 - **Generator habits survive input edits.** A feature the generator adds on its
   own (a pout, a scowl, fused hair) comes back after you edit the input image. Fix
   it in geometry or texture instead.
@@ -20,26 +27,26 @@ show.
 - **Scores are coarse.** Large differences are real; changes inside the measured
   noise are not. Compare candidates in pairs with shared camera jitter
   (`face_screen.py`), and look at the sheet every time.
-- **The gates do not see colour, gloss or local texture damage.** Wrong iris or
-  hair colour, wet-looking skin, smears and painted seams pass every gate. A fresh
-  agent comparing the milestone sheet with the reference catches them; do that at
-  every milestone.
 
 ## Route by deliverable
 
 | Deliverable | Route | Cost (Tripo, Oct 2026) | Notes |
 |---|---|---|---|
-| `likeness-only` | Image-to-3D from the full-body art: finest geometry (`--geometry-quality detailed`), detailed texture | 60 credits | Painted art transfers as painted texture, so it scores well against painted references |
-| `rigged-animated` | The above, then auto-rig (`tripo.py rig-check`, `rig`) and animation presets (`retarget`) | about 35 more | Body skeleton only: no blendshapes, so no facial expressions |
-| `face-rig` | A rig-ready parametric base (for example Character Creator) shaped onto the generated model, with the generated colours projected | — | Not automated by this skill. Use project tooling if the project's defaults name it; otherwise build `rigged-animated` and report `face-rig` as the next step |
+| `face-rig` (default for a character seen up close) | **Clean base.** Generate the likeness source (image-to-3D, finest geometry). Fit a rig-ready base character (Character Creator 5) to its outline, wrap the base onto it (`scripts/wrap/`), bake the generated colours onto the base's textures with clean-up, import the wrap into CC5 as a morph, set materials and export (`scripts/cc5/`) | 60 credits | Clean topology, real eyes, teeth and lashes, facial blendshapes and visemes, a naked base for a later clothing layer. Hair and outfit are separate layers. CC5 must run on the user's logged-in desktop; when it cannot start, end `WAITING` |
+| `rigged-animated` | Image-to-3D, then auto-rig (`tripo.py rig-check`, `rig`) and presets (`retarget`), as GLB, repaired with `fix_rig_materials.py` | about 95 | Body skeleton only. Not clean at close range: use only when the character is seen small |
+| `likeness-only` | Image-to-3D: finest geometry (`--geometry-quality detailed`), detailed texture | 60 | Same caveat |
 
-**Style.** A parametric base made from sliders and photo tools looks generic next
-to stylized or painted art. It is fine for realistic humans.
+**Choosing the base.** Use the project's bases if it names them. Otherwise, a
+neutral female or male base matching the art's body type. A stylized ("toon")
+base suits cartoon proportions; semi-realistic art takes the neutral base.
+
+**Animation on the clean base.** The base's standard skeleton plays any clip made
+for that skeleton family: facial curves bind by name, body motion retargets.
+Preview with `preview.py --anim CLIP`.
 
 **Reference views.** A head sheet that agrees with the full-body art is the
 biggest single likeness lever: generate the head from its views (multiview) and
-graft it at the neck. When the two disagree, `governs_face` decides, and a graft
-that worsens the governing reference's score is rejected.
+use it as the head's shape source. When the two disagree, `governs_face` decides.
 
 **Moderation.** Image-to-3D services may refuse revealing art (Tripo code 2008;
 nothing is charged). The refusal is not deterministic: resubmit the identical
@@ -51,14 +58,19 @@ reference the user drew may be used if the brief lists it. Never edit the art.
 
 | Gap (how it shows) | Fix | Check with |
 |---|---|---|
-| Outline or proportions off (silhouette overlay) | Fit the body to the outline (bone scales, or a region fit); regenerate if large | Silhouette gate |
-| Face reads as someone else (`LOOKALIKE` or `FAIL` at full-body scale) | Landmark-guided deformation: move the eyes, nose, mouth and jaw toward the reference's landmarks; positions only | `face_screen.py`, then the gate |
-| Head detail poor at close range, with agreeing head views | Multiview head, grafted at the neck | Both face tiers; reject a drop on the governing reference |
-| Colour wrong: irises, hair, skin | Recolour in the texture, chroma only where possible | The sheet; `color.py` |
-| Painted defects: smears, seams, smudges, halos | Projection-paint from the gate camera onto the texture, editing only the target's UV island | Regression gate with target masks |
-| Holes, flaps, folds, shards, blobs | `patch.py`: rebuild a declared region, every byte outside identical | `check.py`; regression gate |
-| Wet or plastic look | Roughness and specular, not base colour | Studio look against flat look |
-| Fused fingers or limbs | Regenerate from a clearer pose before editing | Structural checklist |
+| Outline or proportions off | Fit the base's body sliders and pose to the outline before wrapping; regenerate the source if it is off | Silhouette gate |
+| Face reads as someone else (`LOOKALIKE` or `FAIL`) | Landmark pairs in the wrap (eyes, nose, mouth, jaw); for an image-to-3D deliverable, landmark-guided deformation | `face_screen.py`, then the gate |
+| Faceted silhouette (jaw, ears, fingers) | Export at subdivision level 1 or higher | Clean check: faceting |
+| Colour step along a texture-tile border (neck, hips, thighs) | Match colour across tiles in the bake | Clean check: tile seams |
+| Accessories, tear streaks or a hairline painted onto skin | Exclude them from the projection and fill from neighbouring skin on the surface | Clean check: spurious edges; reviewer |
+| Lighting painted into the skin (shadows under hair, dark creases) | De-light the bake against the mesh's normals and occlusion | Clean check: baked lighting |
+| Garment ghosts or blotches where clothes or hair were removed | Fill from surrounding projected skin, not a flat base-skin colour | Reviewer |
+| Grey or wrong-coloured irises; matte corneas | Set the iris colour from the art on the eye shader; keep the cornea glossy and clear | Clean check: eyes and materials |
+| The base's own muscle relief (abs, pecs) where the art has none | Replace or neutralize the base's skin normal map | Reviewer |
+| Teeth or tongue showing through closed lips | Keep teeth and tongue rigid with their socket; check in the engine pose | Clean check: eyes and mouth |
+| Holes, flaps, folds, shards, blobs (image-to-3D meshes) | `patch.py`: rebuild a declared region, every byte outside identical | `check.py`; clean check |
+| Wet or plastic look | Roughness and specular, not base colour | Clean check: materials |
+| Fused fingers or limbs in the source | Regenerate from a clearer pose before building | Structural checklist |
 
 Work the largest gap first. One idea per turn: write one parameterised edit and
 sweep it (`sweep.py`), rather than one attempt per turn.
@@ -67,7 +79,7 @@ sweep it (`sweep.py`), rather than one attempt per turn.
 
 After `plateau_rounds` rounds (default 3) without a gain beyond noise, change
 level instead of trying again:
-1. regenerate with stronger settings or more views;
+1. regenerate the source with stronger settings or more views;
 2. change the input: a cleaner pose, a higher-resolution crop, a view the user
    already made;
 3. stop with `STOPPED`, delivering the best result and the reason.
@@ -78,15 +90,19 @@ level instead of trying again:
 - Alter reference art to get past moderation.
 - Calibrate thresholds from the project's own 3D models or their renders.
 - Edit thresholds, tolerances, calibration files or references to turn a verdict.
-- Claim a milestone without its sheet.
+- Claim a milestone without its sheet, or "clean" without the clean check.
 
 ## Measuring in an unattended run
 
 - Write the gate config from the `character-measurement` example. Pass the
-  front axis explicitly: Tripo API exports face +X; check any other file with a
-  render before gating.
+  front axis explicitly and with `=` (`--front-axis=-Y`): Tripo API exports face
+  +X; check any other file with a render before gating.
 - Reuse an existing calibration only when it came from 2D art of a similar style
   at a similar face size. Otherwise the face gates stay `REPORT` and the visual
   check decides. Spend at most 30 minutes on calibration in an unattended run.
-- Without calibration, acceptance means a gain over the first generation beyond
-  noise, plus the visual check agreeing with the sheet.
+- Without calibration, likeness acceptance means a gain over the first result
+  beyond noise, plus the visual check agreeing with the sheet.
+- Run `clean.py` at every milestone with `--prev` set to the previous one, so
+  fixes show as removed findings and regressions as new ones. Hard `FAIL`s gate
+  directly; `NEEDS_REVIEW` findings count only once a fresh reviewer confirms them
+  and a second agent fails to refute them.

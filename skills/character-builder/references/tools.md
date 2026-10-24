@@ -24,7 +24,10 @@ outputs by modification time and content, never by a script's success message.
 | Parameter sweeps | `uv run CM/scripts/sweep.py ...` | One edit idea, many variants, one contact sheet |
 | Topology repair | `uv run CM/scripts/patch.py select / fill / sweep / masks ...` | Bytes outside the patch stay identical |
 | Region fit | `uv run CM/scripts/fit.py run ...` | Differentiable; cannot rotate limbs |
-| Animation preview | `blender -b --factory-startup -P CB/scripts/preview.py -- MODEL OUT.png --front-axis +X [--frames 8] [--turntable 8]` | Tripo's rigged files face +X and are about 1 m tall. Also checks the animation moves and the bones map to a humanoid |
+| Clean check | `uv run CM/scripts/clean.py run MESH --out STAGE_DIR/clean [--front-axis=AXIS] [--ref ART.png] [--prev PREV/clean] [--display inspect]` | Hard checks gate; `NEEDS_REVIEW` findings go to a reviewer with CM's `references/clean.md` |
+| Clean-base route, mesh side | `CB/scripts/wrap/` (see its `README.md`) | Base-to-source wrap, landmark pairs, clean texture bake, iris colour |
+| Clean-base route, CC5 side | `CB/scripts/cc5/` (see its `README.md`) | Runner (launch, watchdog, relaunch between export and shaping sessions), base export, morph import, materials, Unity FBX |
+| Animation preview | `blender -b --factory-startup -P CB/scripts/preview.py -- MODEL OUT.png --front-axis=+X [--anim CLIP.fbx] [--frames 8] [--turntable 8]` | Write the axis with `=`. Tripo's rigged files face +X and are about 1 m tall. `--anim` plays another file's clip on the same skeleton family. Also checks the animation moves and the bones map to a humanoid |
 | Milestone sheet | `uv run CB/scripts/report.py --run RUN --milestone NAME --stage-dir STAGE_DIR [--image PNG ...] [--state WORKING] [--note TEXT]` | Writes `sheets/NAME.png` and a `status.md` section |
 
 **When `uv run` fails** with "trampoline failed to spawn Python child process" or
