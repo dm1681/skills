@@ -88,11 +88,18 @@ def world_points(obj, frame, scene, stride=None):
     return pts @ m[:3, :3].T + m[:3, 3]
 
 
+def squash(name):
+    """Compare bone names without prefixes, case or separators: mixamorig:LeftArm,
+    Left_UpperArm and upperarm.L all reduce to plain lower-case letters and digits."""
+    return "".join(ch for ch in name.split(":")[-1].lower() if ch.isalnum())
+
+
 def bones_report(arms):
     names = [b.name for arm in arms for b in arm.data.bones]
-    flat = [n.lower().replace(" ", "").replace(".", "_").split(":")[-1] for n in names]
+    flat = [squash(n) for n in names]
     found = {}
     for bone, keys in REQUIRED.items():
+        keys = [squash(k) for k in keys]
         hit = next((names[i] for i, n in enumerate(flat) if any(n == k or n.endswith(k) for k in keys)), None)
         if hit:
             found[bone] = hit

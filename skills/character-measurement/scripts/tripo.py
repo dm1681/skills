@@ -70,8 +70,9 @@ Each call spends credits; `balance` first. Charged in October 2026 (credits_cons
 image-to-model or multiview-to-model with detailed texture 40 (standard geometry) or 60
 (--geometry-quality detailed); texture 20; segment 40; complete 50; edit-multiview 15;
 image-to-multiview 10; image-to-image 10 (chat_image_2.5_sunburst, quality medium) or 5
-(seedream_v5); import 0. Rig and retarget: the docs' examples show rig-check 0, rig 25,
-retarget 10; record what the ledger shows.
+(seedream_v5); import 0; rig-check 0; rig 25; retarget 10 (one preset). A rigged or
+retargeted FBX keeps the +X facing and Tripo's scale (about 1 m tall); the v3.0 rig
+with --spec unity names its bones the Unity Humanoid way (Hips, Left_UpperArm, ...).
 Content moderation runs at submission (code 2008): a rejected input costs nothing, and
 it is not deterministic, so an identical resubmission sometimes passes. Never edit an
 image to get it past moderation.

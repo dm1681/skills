@@ -22,7 +22,7 @@ outputs by modification time and content, never by a script's success message.
 | Parameter sweeps | `uv run CM/scripts/sweep.py ...` | One edit idea, many variants, one contact sheet |
 | Topology repair | `uv run CM/scripts/patch.py select / fill / sweep / masks ...` | Bytes outside the patch stay identical |
 | Region fit | `uv run CM/scripts/fit.py run ...` | Differentiable; cannot rotate limbs |
-| Animation preview | `blender -b --factory-startup -P CB/scripts/preview.py -- MODEL OUT.png [--frames 8] [--turntable 8]` | Also checks the animation moves and lists the bones |
+| Animation preview | `blender -b --factory-startup -P CB/scripts/preview.py -- MODEL OUT.png --front-axis +X [--frames 8] [--turntable 8]` | Tripo's rigged files face +X and are about 1 m tall. Also checks the animation moves and the bones map to a humanoid |
 | Milestone sheet | `uv run CB/scripts/report.py --run RUN --milestone NAME --stage-dir STAGE_DIR [--image PNG ...] [--state WORKING] [--note TEXT]` | Writes `sheets/NAME.png` and a `status.md` section |
 
 **When `uv run` fails** with "trampoline failed to spawn Python child process" or
