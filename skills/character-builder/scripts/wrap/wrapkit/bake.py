@@ -19,7 +19,10 @@ Then, over all tiles at once:
             one surface there), interpolated per texel; projected and filled skin
             meet across a feathered mask, and both get the base texture's fine grain
   seams     colours at every UV seam and tile border are matched (both sides move to
-            their mean, the correction decays into each island)
+            their mean, the correction decays into each island): first per seam vertex,
+            then per texel along every seam edge (seam_band_px), where a step that varies
+            along an edge or hugs it (a stroke or streak running along the seam) survives
+            the vertex pass
   iris      the reference art's iris colour (or the target's painted one) tints the
             base's iris textures and goes to wrap.json for the round trip
 """
@@ -337,6 +340,157 @@ def seam_level(ws, tiles, imgs, X, S, rounds=2, decay=0.04):
     return {"seam_vertices": len(seam), "rounds": log}
 
 
+def _bilinear(img, x, y):
+    """(S, S, C) image at continuous texel-index coordinates (texel centres on integers)."""
+    S = img.shape[0]
+    x = np.clip(x, 0, S - 1.000001)
+    y = np.clip(y, 0, S - 1.000001)
+    x0, y0 = np.floor(x).astype(np.int64), np.floor(y).astype(np.int64)
+    fx, fy = (x - x0)[:, None], (y - y0)[:, None]
+    x1, y1 = np.minimum(x0 + 1, S - 1), np.minimum(y0 + 1, S - 1)
+    return (img[y0, x0] * (1 - fx) * (1 - fy) + img[y0, x1] * fx * (1 - fy)
+            + img[y1, x0] * (1 - fx) * fy + img[y1, x1] * fx * fy)
+
+
+def _lab(lin_rgb):
+    """CIE Lab (D65) of linear RGB, for reporting colour steps the way clean.py measures them."""
+    M = np.array([[0.4124564, 0.3575761, 0.1804375], [0.2126729, 0.7151522, 0.0721750],
+                  [0.0193339, 0.1191920, 0.9503041]])
+    xyz = np.clip(lin_rgb, 0, 1) @ M.T / np.array([0.95047, 1.0, 1.08883])
+    f = np.where(xyz > 0.008856, np.cbrt(xyz), 7.787 * xyz + 16 / 116)
+    return np.stack([116 * f[..., 1] - 16, 500 * (f[..., 0] - f[..., 1]), 200 * (f[..., 1] - f[..., 2])], -1)
+
+
+def seam_edges(tiles):
+    """Welded skin edges whose two faces sit at different UVs (UV seams and tile borders).
+    Per edge, both sides as (tile, row a, row b, opposite row), a and b in welded order."""
+    occ = {}
+    for ti, tl in enumerate(tiles):
+        wid = tl["wid"]
+        for r0, r1, r2 in tl["Fl"]:
+            for a, b, o in ((r0, r1, r2), (r1, r2, r0), (r2, r0, r1)):
+                wa, wb = int(wid[a]), int(wid[b])
+                if wa > wb:
+                    a, b = b, a
+                occ.setdefault((min(wa, wb), max(wa, wb)), []).append((ti, int(a), int(b), int(o)))
+    out = []
+    for lst in occ.values():
+        if len(lst) != 2:
+            continue
+        (ta, a0, a1, _), (tb, b0, b1, _) = lst
+        if ta == tb and np.abs(tiles[ta]["UV"][[a0, a1]] - tiles[tb]["UV"][[b0, b1]]).max() < 1e-6:
+            continue                                        # an ordinary interior edge
+        out.append(lst)
+    return out
+
+
+def seam_band(ws, tiles, imgs, S, rounds=2, depths=(1.0, 2.5, 4.0), lateral=(-1.5, 0.0, 1.5), sigma=1.5):
+    """Texel-level colour match across every welded UV seam and tile border.
+
+    The vertex-level levelling matches colours at seam vertices only, from one texel per
+    face, and interpolates the correction linearly along each edge: a step that varies along
+    an edge or sits within a few texels of it (a hair stroke or a projection streak running
+    along the seam) survives it. Here every edge is sampled at about one point per texel of
+    its length; at each point the colour 1, 2.5 and 4 texels inside each side (three
+    laterals, the way clean.py measures a seam) gives the step, and each side takes half of
+    it: fully up to 4 texels in, fading to nothing at seam_band_px, smoothed across
+    neighbouring points. Two rounds."""
+    band = float(ws.param("seam_band_px")) * S / 4096.0
+    edges = seam_edges(tiles)
+    if band <= 0 or not edges:
+        return {"seam_edges": len(edges), "band_px": band}
+    full = max(depths)
+    band = max(band, full + 2.0)
+    covered, islands = [], []
+    for tl in tiles:
+        c = np.zeros(S * S, bool)
+        c[tl["pix"]] = True
+        c = c.reshape(S, S)
+        covered.append(c)
+        islands.append(ndimage.label(c, structure=np.ones((3, 3)))[0])
+    U = [tl["UV"] * S for tl in tiles]
+
+    def geom(side):
+        ti, a, b, o = side
+        pa, pb, po = U[ti][a], U[ti][b], U[ti][o]
+        e = pb - pa
+        L = float(np.linalg.norm(e))
+        et = e / max(L, 1e-9)
+        n = (po - pa) - float((po - pa) @ et) * et
+        h = float(np.linalg.norm(n))
+        return ti, pa, e, et, n / max(h, 1e-9), h, L
+
+    G = [(geom(sa), geom(sb)) for sa, sb in edges]
+    G = [g for g in G if g[0][6] > 1e-3 and g[1][6] > 1e-3 and g[0][5] > 0.2 and g[1][5] > 0.2]
+    ks = [int(np.clip(np.ceil(max(ga[6], gb[6])), 2, 64)) for ga, gb in G]
+    t_all = np.concatenate([(np.arange(k) + 0.5) / k for k in ks])
+    e_all = np.repeat(np.arange(len(G)), ks)
+
+    def side_arrays(j):
+        ti = np.array([G[i][j][0] for i in range(len(G))])[e_all]
+        pa = np.array([G[i][j][1] for i in range(len(G))])[e_all]
+        ev = np.array([G[i][j][2] for i in range(len(G))])[e_all]
+        et = np.array([G[i][j][3] for i in range(len(G))])[e_all]
+        nn = np.array([G[i][j][4] for i in range(len(G))])[e_all]
+        h = np.array([G[i][j][5] for i in range(len(G))])[e_all]
+        return ti, pa + t_all[:, None] * ev, et, nn, h
+
+    sides = [side_arrays(0), side_arrays(1)]
+
+    def side_colour(ti, q, et, nn, h):
+        out = np.zeros((len(q), 3))
+        for t in np.unique(ti):
+            s = ti == t
+            acc = []
+            for d in depths:
+                dd = np.minimum(d, 0.45 * h[s])[:, None]
+                for lt in lateral:
+                    p = q[s] + nn[s] * dd + et[s] * lt
+                    acc.append(_bilinear(imgs[t], p[:, 0] - 0.5, p[:, 1] - 0.5))
+            out[s] = np.mean(acc, axis=0)
+        return out
+
+    log = []
+    for rnd in range(rounds + 1):
+        ca, cb = side_colour(*sides[0]), side_colour(*sides[1])
+        dE = np.linalg.norm(_lab(ca) - _lab(cb), axis=1)
+        entry = {"round": rnd, "points": int(len(dE)), "dE_p50": round(float(np.median(dE)), 2),
+                 "dE_p90": round(float(np.percentile(dE, 90)), 2), "dE_p99": round(float(np.percentile(dE, 99)), 2),
+                 "share_dE_gt_5": round(float((dE > 5).mean()), 4)}
+        log.append(entry)
+        if rnd == rounds:
+            break
+        half = (cb - ca) / 2.0
+        for j, sign in ((0, 1.0), (1, -1.0)):
+            ti, q, et, nn, h = sides[j]
+            p = q + nn * np.minimum(0.5, 0.45 * h)[:, None]
+            for t in np.unique(ti):
+                s = ti == t
+                x = np.clip(np.floor(p[s, 0]).astype(np.int64), 0, S - 1)
+                y = np.clip(np.floor(p[s, 1]).astype(np.int64), 0, S - 1)
+                ok = covered[t][y, x]
+                if not ok.any():
+                    continue
+                flat = y[ok] * S + x[ok]
+                cnt = np.bincount(flat, minlength=S * S).astype(np.float64)
+                val = np.stack([np.bincount(flat, weights=sign * half[s][ok][:, c], minlength=S * S)
+                                for c in range(3)], 1)
+                seed = (cnt > 0).reshape(S, S)
+                val = (val / np.maximum(cnt, 1)[:, None]).reshape(S, S, 3)
+                dist, (iy, ix) = ndimage.distance_transform_edt(~seed, return_indices=True)
+                w = np.where(dist <= full, 1.0,
+                             np.where(dist < band, 0.5 * (1 + np.cos(np.pi * (dist - full) / (band - full))), 0.0))
+                cov = covered[t]
+                w *= cov & (islands[t] == islands[t][iy, ix])
+                C = val[iy, ix] * w[..., None]
+                den = ndimage.gaussian_filter(cov.astype(np.float64), sigma)
+                Cs = np.stack([ndimage.gaussian_filter(C[..., c], sigma) for c in range(3)], -1) / \
+                    np.maximum(den, 1e-6)[..., None]
+                img = imgs[t]
+                img[cov] = np.clip(img[cov] + Cs[cov], 0, 1)
+    return {"seam_edges": len(G), "band_px": round(band, 1), "full_px": full, "rounds": log}
+
+
 def blur_values(tl, vals, S, sigma):
     """Per-texel values of a tile blurred in texture space over its source texels
     (normalised convolution: gutters and dropped texels do not darken the blur)."""
@@ -527,6 +681,8 @@ def run(ws):
     if ws.param("seam_level"):
         report["seams"] = seam_level(ws, tiles, imgs, X, S)
         print("  seams", json.dumps(report["seams"]), flush=True)
+        report["seam_band"] = seam_band(ws, tiles, imgs, S)
+        print("  seam band", json.dumps(report["seam_band"]), flush=True)
     G = mk.GLB(str(ws.output("naked_geometry")))
     _, gmats = glb.prim_names(G)
     tex_dir = ws.p("textures", "x").parent

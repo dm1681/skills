@@ -100,8 +100,16 @@ base and body type:
 - **De-lighting.** One gain per wrapped vertex undoes the target's baked shading:
   log luminance is regressed on ambient occlusion (against the target, hair ignored)
   and the normal, fitted on clean body skin. Face features keep their own shading.
-- **Seam levelling.** Colours on both sides of every UV seam and UDIM tile border
-  move to their mean. The correction decays into each island.
+- **Seam levelling.** Colours on both sides of every welded UV seam and UDIM tile
+  border move to their mean, in two passes. Per seam vertex first (the correction
+  decays into each island over 4 cm). Then per texel along every seam edge
+  (`seam_band_px`): about one sample per texel of edge length, the colour 1, 2.5 and 4
+  texels inside each side (as clean.py measures a seam), each side taking half the
+  step, fully up to 4 texels in and fading out over 24. The vertex pass alone left
+  steps that vary along an edge or hug it, such as a projected hair stroke or streak
+  running along the inner-leg seam: a test character's naked wrap failed clean.py's seam rule with
+  68 mm (51 mm above delta-E 10); after the texel pass 0 mm, and 23 mm above delta-E 5
+  on the level-2 FBX (was 144 mm).
 - **Iris.** The iris colour is sampled inside MediaPipe's iris circle on the
   reference art, falling back to the target's painted iris. It tints the base's
   iris textures and is written to `wrap.json` (`derived.iris`) and
@@ -195,6 +203,10 @@ After the round trip, `wrap.py composite WS --onto FINAL_POSED.glb --out DRESSED
 puts the same hair, outfit and accessories on the finished character (a posed export in
 the base GLB's world, e.g. `usd_to_glb.py` output of CC5's posed USD), so the gate
 compares it with the art like `out/dressed.glb`. The cloth clearance is skipped there.
+CC5 places its export about a centimetre off the wrap's world (10 mm behind and 2-5 mm
+below on a test character), so the dressing first moves by the translation that fits the wrap's
+head skin onto the model's (`onto_align`, recorded with its residual in `wrap.json`):
+unaligned, brows sank into the forehead and tier-1 DreamSim read 0.142 instead of 0.132.
 
 ## Limits
 
@@ -348,6 +360,7 @@ prints the current values. Distances are rig-frame metres or millimetres on a
 | `detail_sigma_px` | `3.0` | Grain high-pass radius (px at tex_size). |
 | `detail_clip` | `0.06` | Grain amplitude limit (log luminance). |
 | `seam_level` | `true` | Match colour across UV seams and UDIM tile borders. |
+| `seam_band_px` | `24.0` | Texel-level seam match: along every welded UV seam and tile border, the colour step measured 1-4 texels inside each side is split between the sides at every texel of the edge, fully up to 4 texels in and fading out over this many (px at tex_size); 0 = vertex-level levelling only. |
 | `iris` | `"auto"` | Iris colour: 'auto' (reference art, else the target's painted iris) or [r, g, b] sRGB. |
 | `jpeg_quality` | `95` | JPEG quality of the textures embedded in the GLB (PNG copies are written for the round trip). |
 
@@ -357,5 +370,6 @@ prints the current values. Distances are rig-frame metres or millimetres on a
 |---|---|---|
 | `dress_labels` | `["hair", "outfit", "trim", "accessory"]` | Target labels layered on top of the wrap. |
 | `cloth_clearance_mm` | `1.5` | In the dressed composite only, skin poking through the outfit or less than this under it is pushed inward (the naked base keeps the fitted shape); 0 = off. |
+| `onto_align` | `"head"` | composite --onto: 'head' moves the dressing by the translation that fits the wrap's head skin onto the other model's (a CC5 export sits a centimetre or two off the wrap's world, and hair or a beard placed for the wrap then floats or sinks); 'none' places it as is. |
 | `dress_min_cm2` | `1.0` | Accessory and paint patches smaller than this never join the dressing. |
 | `proud_mm` | `1.5` | Accessory and paint patches join the dressing only when they stand this much higher off the wrapped skin than the target skin around them (gems, chains). |

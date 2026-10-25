@@ -13,7 +13,7 @@ for the numpy helpers (`uv run SCRIPT`). `cc5run.py` needs only the standard lib
 | `cc5run.py` | any Python | Starts, drives and stops CC5; watchdog; relaunch policy; UI dialogs |
 | `bridge.py`, `cc5lib.py` | CC5 | Copied into the work folder at start: the script runner and the helpers every step gets |
 | `cc5_ui.ps1` | user desktop | UI Automation (press a dialog button, screenshot), started by `cc5run.py` |
-| `steps/*.py` | CC5 | Step templates; each docstring lists its `ARGS` and `RESULT` |
+| `steps/*.py` | CC5 | Step templates; each docstring lists its `ARGS` and `RESULT` (`pose_reference` records a pose as skin rotations) |
 | `usd_to_glb.py`, `fbx_check.py` | Blender | Posed USD to GLB; FBX checks |
 | `silhouette_target.py` | uv | Front and side silhouette masks of the source model, for the `fit_body` step |
 | `make_target.py`, `transplant_key.py`, `correct_target.py`, `tint_iris.py` | uv | Offline helpers (see their docstrings) |
@@ -35,7 +35,11 @@ JSON with `status`, the log tail and the step's `RESULT`. Use absolute paths eve
    - `uv run silhouette_target.py SOURCE.glb MASKS.npz --front-axis=+X --preview MASKS.png`
    - `step fit_body` (`avatar` = the base, `masks`, `save` = FITTED.ccAvatar): pose (upper
      arms, thighs) then CC5 body sliders on the front and side silhouettes, about 30 s. It
-     writes FITTED.pose.json beside the avatar: pass that as `pose` to every later step.
+     writes FITTED.pose.json beside the avatar, with the keys and the pose's skin
+     rotations: pass that as `pose` to every later step. A pose file without
+     `skin_rotations` (older runs) needs `step pose_reference` first (avatar = the base
+     the wrap's posed export came from, `pose`, `out`), or the morph poses differently
+     from the base (see the Pose trap).
 
    Done when RESULT shows the IoU rising (Neutral_M to a bodybuilder: front 0.45 to 0.89,
    side 0.71 to 0.85) and FITTED.fit_final.png (white both, red source only, cyan avatar
@@ -55,42 +59,60 @@ JSON with `status`, the log tail and the step's `RESULT`. Use absolute paths eve
      (the colour: `iris_srgb` in the wrap's `handoff/handoff.json`)
 
    Done when TARGET_K.obj and TARGET_K.ObjKey exist, make_target's report shows every vertex
-   matched except the eye occlusion and tear line, `unit_scale_obj_per_glb` near 100, and
-   one `eyes` entry per eye.
+   matched except the eye occlusion and tear line, `unit_scale_obj_per_glb` near 100, one
+   `eyes` entry per eye, and `extremities` with a scale and rotation per hand and foot (a
+   bodybuilder's: 1.18 and 11 deg for the hands, 1.16 and 5 deg for the feet).
 3. **Shaping session.** `step build_morph` (avatar = the same base file, `target_obj` =
    TARGET_K.obj, `morph_name`, `iris` = the IRIS.json path, `skin_diffuse` = the wrap's
    `textures/Std_Skin_*_Diffuse.png`, `normal_maps`, `strip`, `renders`, `save`), then
    `step posed_readback` on the saved avatar. The runner relaunches CC5 first because
    step 1 exported. Done when `RESULT.slider.weight` is 1, the `.ccAvatar` exists, and the
    renders show the shape and the irises.
-4. **Correct (optional).** `uv run correct_target.py --bind BIND.obj --target TARGET.obj --posed POSED.glb --wrapped WRAPPED.glb --readback-base BASE.json --readback-result RESULT.json --out TARGET2.obj`,
-   then `transplant_key.py` and `build_morph` again with a new `morph_name` (another
-   library slider file). Keep the morph whose dressed posed export scores better at the
-   gate (step 6), not the one with the lower error p90: on a test character one correction cut the
-   median error from 11 to 7 mm and the knees' p90 from 41 to 16 mm, but the shins moved
-   3 cm forward as a block, so p90 rose from 32 to 36 mm while silhouette IoU went
-   0.877 to 0.887 and tier-1 DreamSim 0.142 to 0.127. Read `error_by_band`; a band whose
-   p50 and p90 are equal moved as a block.
-5. **FBX last.** `step export_fbx_unity` (avatar = the saved file, `out`; SubD 1 and
-   ResetBoneScale by default), then
-   `blender -b --factory-startup -P fbx_check.py -- OUT.fbx PREFIX --ref-obj MORPHED_BIND.obj --iris "#rrggbb" --base-verts N`
+4. **Measure, then correct only if needed.** `uv run correct_target.py --bind BIND.obj --target TARGET.obj --posed POSED.glb --wrapped WRAPPED.glb --readback-base BASE.json --readback-result RESULT.json --out TARGET2.obj`
+   (both readbacks posed with the same skin-rotation pose file) reports `error_by_band`.
+   With skin-rotation posing a bodybuilder morph matched its wrap to 2-3 mm p50 in every
+   band; the rest was the hands and feet, which make_target keeps rigid on purpose
+   (correct_target gives them their wrist or ankle band's error, not their own). Then
+   skip the correction. Correct only a residual the gate shows: `transplant_key.py` and
+   `build_morph` again with a new `morph_name` (another library slider file), and keep
+   the morph whose dressed posed export scores better at the gate (step 6). The step
+   smooths the correction (`--smooth`, 10 rounds) and guards folds (`--max-turn`, 30
+   deg): on the dry run's inputs the old step flipped 66 skin faces at the armpits,
+   crotch and fingers (the back faces clean.py found); the guarded one flips none
+   beyond 3 needle triangles. Earlier "corrections" mostly undid a posing error: the
+   legacy-keyed readback swung the legs 3-6 deg, and correcting that moved the
+   deliverable's shins 3 cm in the bind pose.
+5. **FBX last.** `step export_fbx_unity` (avatar = the saved file, `out`; subdivision 2,
+   the eye overlays and ResetBoneScale by default; `"subdivision": 1` stays available,
+   `"eye_overlays": false` drops the tear line and eye occlusion), then
+   `blender -b --factory-startup -P fbx_check.py -- OUT.fbx PREFIX --ref-obj MORPHED_BIND.obj --iris "#rrggbb" --base-verts N --level 2`
    (MORPHED_BIND.obj: `export_base` of the saved avatar with only `bind_obj`; N: level-0
    body vertices, `RESULT.body_verts` of step 1). Done when `missing_cc_bones` is empty,
    `bones_with_scale` is 0, no iris is `grey`, teeth and tongue are 0% visible from the front,
-   eye offsets are within 0.5 mm of the reference, bind-pose mismatches are 0, and
-   `subdivision_ratio` is about 4.
+   eye offsets are within 0.5 mm of the reference, bind-pose mismatches are 0,
+   `subdivision_ok` is true (ratio about 16 at level 2), and `eye_overlays` lists
+   CC_Base_TearLine and CC_Base_EyeOcclusion.
 6. **Measure.** The FBX shows CC5's bind pose, not the reference's stance, and has no hair
    or clothes, so gate a posed, dressed export: `step export_base` on the saved avatar with
-   `pose`, `"posed_usd": false, "posed_usd_subdiv": 1` (and `bind_obj` for step 5's
-   `--ref-obj`), `usd_to_glb.py` on the `_posed_sd1.usd`, then
-   `wrap.py composite WS --onto POSED_SD1.glb --out DRESSED.glb` and
+   the skin-rotation `pose`, `"posed_usd": false, "posed_usd_subdiv": 2` (and `bind_obj`
+   for step 5's `--ref-obj`), `usd_to_glb.py` on the `_posed_sd2.usd`, then
+   `wrap.py composite WS --onto POSED_SD2.glb --out DRESSED.glb` (it fits the dressing to
+   the model's head first: the export sat 10 mm behind and 2-5 mm below the wrap) and
    `gate.py run CONFIG --stage generated --run RUN --mesh DRESSED.glb --front-axis=-Y`
    (absolute scores; compare them with the wrap's own `out/dressed.glb` gated the same way,
    which is what the round trip can at best keep). Gating the naked model against art
    with hair fails for the wrong reason: the full-body shot is framed on the silhouette's
    top row, so a bald head scales the whole body up (silhouette IoU 0.76 naked, 0.88
    dressed, same model). Run `clean.py` on the FBX itself (it converts it to a rest-pose
-   GLB).
+   GLB), with `--design` for what the art shows (body hair, face markings).
+   A bodybuilder test character (Neutral_M): the wrap's own composite scored silhouette IoU 0.933
+   and tier-1 DreamSim 0.129; the round trip went from 0.887 / 0.127 (legacy keys, one
+   correction, level 1) to 0.914 / 0.129 (skin-rotation pose, no correction, similarity
+   hands and feet, head-aligned dressing, level 2). What is left is the thumbs (the art's
+   thumbs lie along the hand, CC5's rigid hands keep their own finger pose) and about
+   1.5 mm of subdivision shrink on the limbs (the level-2 surface lies 0.7 mm p50, 2.2 mm
+   p90 inside the cage; pre-compensating the cage by its Catmull-Clark limit flipped 85
+   more faces at fingers, toes and lips, so it was not adopted).
 7. `cc5run.py stop`.
 
 ## Runner behaviour
@@ -132,12 +154,15 @@ JSON with `status`, the log tail and the step's `RESULT`. Use absolute paths eve
   output path) and the file stem is the slider id; reruns pile up there. New sliders sit at
   weight 0 in category `Actor/Body/Actor/Body/Custom` with range 0-1. `ReplaceMesh` on
   `CC_Base_Body` makes the body vanish; the morph is the way in.
-- **Subdivision.** `RIAvatar.SwitchSubdivMeshLevel(1)` makes every exporter write level 1
-  on a CC3+ base, although `GetMaxSubdivMeshLevel()` reads 0 (no HD levels). The smooth-mesh
-  setting with `bBakeSubdivision`/`EnableBakeSubdivision` changed nothing. A level-1 USD holds
-  each mesh twice (level 0 and `<mesh>_0`); `usd_to_glb.py` keeps the finer copy. Switching back
-  to 0 leaves the session's level-0 mesh slightly smoothed: export level 0 first and never
-  save after a switch. Make the morph target from level 0 (it must match the key).
+- **Subdivision.** `RIAvatar.SwitchSubdivMeshLevel(N)` makes every exporter write level N
+  on a CC3+ base (1 and 2 tested), although `GetMaxSubdivMeshLevel()` reads 0 before (no HD
+  levels). The smooth-mesh setting with `bBakeSubdivision`/`EnableBakeSubdivision` changed
+  nothing. A level-N USD holds each mesh once per level (level 0, `<mesh>_0` at level 1,
+  `<mesh>_1` at level 2); `usd_to_glb.py` keeps the finest copy. Switching back to 0 leaves
+  the session's level-0 mesh slightly smoothed: export level 0 first and never save after a
+  switch. Make the morph target from level 0 (it must match the key). Level 2 is the
+  face-rig default: level 1 left 18% of the skin's edge length faceted at inspect scale,
+  level 2 0.6% (rule 5%), with all 148 body blendshapes and the face rig intact.
 - **Bone scale in FBX.** CC5 keeps part of the body shape as bone scale (90 bones on the
   Neutral base). Without `ResetBoneScale` Blender imported the base 5% taller and misplaced
   the jaw region (the earlier "heavier proportions" and "teeth below the lip").
@@ -151,14 +176,31 @@ JSON with `status`, the log tail and the step's `RESULT`. Use absolute paths eve
 - **Rigid parts.** Eyes follow their lid ring by translation and scale only (rotating them or
   fitting the socket's affine map lifts the irises), the tear ducts and lashes near them ride
   along, teeth and tongue follow a similarity of the skin around the mouth, and hands and feet
-  move with their wrist or ankle band. Both `make_target.py` and `correct_target.py` do this.
+  move rigidly: in `make_target.py` with the similarity (scale 0.8-1.25) that best fits the
+  wrap's hand or foot (a translation alone left a bodybuilder's hands and feet 16-18% too
+  small and 5-11 deg off), in `correct_target.py` with their wrist or ankle band's error.
 - **Dialogs block silently.** Element loads open modal dialogs (hair "Replace / Add"); the
   helpers load in `SetSilentMode(True)`. A bridge that stops ticking while idle usually means
   a dialog: `cc5run.py snap`, then `press`.
-- **Pose.** Keys are built from an identity transform and take effect after a render.
-  A `.ccAvatar` keeps sliders and textures but not pose keys, so steps take a pose spec
-  (`base_build` writes `<save>.pose.json`). Readbacks and posed exports need the same pose:
-  the base readback matched its USD export to 0.0 mm.
+- **Pose.** A Layer key rotates a bone from CC5's rest stance (local = key x rest) and takes
+  effect after a render. The stance is not the bind pose the skin is bound to
+  (`BasisTransform`): the base's thighs stood 1.4 deg off it, its feet 4 deg. Morphing with
+  `AdjustBonesToFitMorph` refits the bind but not the stance (the thighs' offset became 3.3
+  deg, 6 deg after one correction), so the same keys swung the morph's legs 3-6 deg further
+  than the base the wrap was made on: feet 3.6 cm out and 5 cm forward, the "lower-leg
+  offset", silhouette IoU 0.933 -> 0.887. Pose files therefore carry skin rotations (posed
+  world rotation x inverse bind world rotation per bone, what the mesh follows):
+  `fit_body` writes them, `pose_reference` adds them to an older file, and `apply_pose`
+  keys every bone to reproduce them (the log reports the worst bone; twist bones without a
+  Layer control stay 2 deg off). With them the morph matched the wrap to 2-3 mm. A
+  `.ccAvatar` keeps sliders and textures but not pose keys, so steps take a pose spec.
+  Readbacks and posed exports need the same pose: the base readback matched its USD export
+  to 0.2 mm p50.
+- **Morph placement.** CC5 places a morphed avatar off the target's frame: the bind mesh came
+  out 2 cm behind the target as a whole (about the feet's displacement), the posed export
+  10 mm behind and 2-5 mm below the wrap. The deliverable does not care (the engine places
+  the root); the gate composite does, so `wrap.py composite --onto` fits the dressing to the
+  model's head first.
 - **FBX crashes.** Scripted FBX exports have crashed CC5 2-15 s after returning (the file was
   complete); none of nine did on 2026-10-24. The grace watch and auto-restart cover it; put the
   FBX last in a session.
@@ -169,8 +211,21 @@ JSON with `status`, the log tail and the step's `RESULT`. Use absolute paths eve
   slider change at once; a pose key shows only after `RGlobal.RenderImage` (0.2 s). Neutral_M
   wears `Boxers` (clothes) and no hair; `FullBodyPart` OBJ exports leave clothes out.
 - **Openings at the inner eye corners.** The skin has an open loop (about 6 mm) at each tear
-  duct, normally behind the tear line and eye occlusion meshes. `export_fbx_unity` drops those
-  (`RemoveTearLineAndOcclusion`), so clean.py reports two holes there.
+  duct. The tear line and eye occlusion do not cover it (their nearest point is 5 mm from its
+  rim); it sits inside the eye pocket, behind the lids and the eyeball, where no outside
+  viewpoint reaches it (0 of 44,000 rays over the whole sphere). clean.py reports it as a
+  hidden opening (`NEEDS_REVIEW`).
+- **Eye overlays.** `export_fbx_unity` keeps CC_Base_TearLine and CC_Base_EyeOcclusion
+  (119 and 136 blendshapes at level 2), which CC5's Unity shaders render as the wet lid
+  margin and the corner shadow. Anything without those shaders draws them wrong: Blender's
+  FBX import shows opaque white lids (`preview.py` and `fbx_check.py` hide them from their
+  renders), the glTF studio look faint light arcs. CC5 refits them to the morphed eyes
+  itself: they do not take the target's positions.
+- **Self-intersections in the base.** CC5's own Neutral_M has 624 piercing skin edges in its
+  bind pose before any morph (the closed lips, the inner eye corners, touching toes); the
+  wrap adds a few dozen, and a bodybuilder's thighs and glutes press into each other in the
+  legs-together bind pose. clean.py sees most of these creases from its close-ups and fails
+  them: a decision for the user, not a wrap defect.
 
 ## Measured
 
@@ -198,6 +253,13 @@ body vertices (14,164 at level 0), 148 body blendshapes at both levels, 101 bone
 | `export_base` (bind, keyed, posed USD) | 14 s |
 | `build_morph` / `posed_readback` | 10 s / 4 s |
 | `export_base` with `posed_usd_subdiv` 1 / `export_fbx_unity` SubD 1, 4096 textures | 18 s / 33 s (+20 s grace each) |
+| `pose_reference` / `posed_readback` with skin rotations | 4 s / 3-5 s |
+| `export_base` (bind OBJ, `posed_usd_subdiv` 2) / `export_fbx_unity` SubD 2, 4096 textures, overlays | 20-23 s / 38-40 s (ExportFbxFile 33-34 s; peak 6.7 GB) |
+
+The level-2 FBX: 225,184 body vertices (15.9x level 0; 56,412 at level 1), 148 body
+blendshapes, tear line 2,392 vertices / 119 blendshapes, eye occlusion 2,450 / 136, eyes
+10,248, teeth 39,518, tongue 4,785 / 37; 284,577 vertices in all, 101 bones, 81 MB (21.6 MB
+at level 1) plus a 46 MB .fbxkey. The level-2 posed USD: 21.6 MB, 9 s.
 
 ## Self-test
 

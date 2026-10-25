@@ -116,11 +116,13 @@ PARAMS = {
     "detail_sigma_px": (3.0, "bake", "Grain high-pass radius (px at tex_size)."),
     "detail_clip": (0.06, "bake", "Grain amplitude limit (log luminance)."),
     "seam_level": (True, "bake", "Match colour across UV seams and UDIM tile borders."),
+    "seam_band_px": (24.0, "bake", "Texel-level seam match: along every welded UV seam and tile border, the colour step measured 1-4 texels inside each side is split between the sides at every texel of the edge, fully up to 4 texels in and fading out over this many (px at tex_size); 0 = vertex-level levelling only."),
     "iris": ("auto", "bake", "Iris colour: 'auto' (reference art, else the target's painted iris) or [r, g, b] sRGB."),
     "jpeg_quality": (95, "bake", "JPEG quality of the textures embedded in the GLB (PNG copies are written for the round trip)."),
     # ---------------------------------------------------------------- composite
     "dress_labels": (["hair", "outfit", "trim", "accessory"], "composite", "Target labels layered on top of the wrap."),
     "cloth_clearance_mm": (1.5, "composite", "In the dressed composite only, skin poking through the outfit or less than this under it is pushed inward (the naked base keeps the fitted shape); 0 = off."),
+    "onto_align": ("head", "composite", "composite --onto: 'head' moves the dressing by the translation that fits the wrap's head skin onto the other model's (a CC5 export sits a centimetre or two off the wrap's world, and hair or a beard placed for the wrap then floats or sinks); 'none' places it as is."),
     "dress_min_cm2": (1.0, "composite", "Accessory and paint patches smaller than this never join the dressing."),
     "proud_mm": (1.5, "composite", "Accessory and paint patches join the dressing only when they stand this much higher off the wrapped skin than the target skin around them (gems, chains)."),
 }

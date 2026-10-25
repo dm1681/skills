@@ -17,8 +17,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import meshkit as mk  # noqa: E402
 from clean_screen import lab, srgb_to_linear, linear_to_srgb, DE_CLEAR, DE_NOTICEABLE, DE_OBVIOUS  # noqa: E402
 
-CLASSES = ("skin", "surface", "eye", "mouth", "nail", "card")
-CARD_WORDS = ("lash", "brow", "hair", "card", "opacity", "transparency", "occlusion", "tearline", "tear_line")
+CLASSES = ("skin", "surface", "eye", "mouth", "nail", "card", "overlay")
+CARD_WORDS = ("lash", "brow", "hair", "card", "opacity", "transparency")
+# thin alpha-blended overlays of a CC eye system: the tear line (wet lid margin) and the eye
+# occlusion (soft shadow in the eye corners). Not skin, not cards: never part of the closed
+# surface, transparent to every look but the studio render, and BLEND is their design
+OVERLAY_WORDS = ("occlusion", "tearline", "tear_line")
+NON_OPAQUE = ("card", "overlay")
 T0 = time.time()
 
 
@@ -28,6 +33,8 @@ def log(*a):
 
 def material_class(name, alpha_mode="OPAQUE"):
     n = name.lower()
+    if any(w in n for w in OVERLAY_WORDS):
+        return "overlay"
     if any(w in n for w in CARD_WORDS):
         return "card"
     if "eye" in n or "cornea" in n:
@@ -228,12 +235,19 @@ class Model:
 
     def scene(self, kind="noncard"):
         """(Open3D raycasting scene on the welded mesh, its global face ids), cached.
-        kind: 'noncard' (everything but hair/lash cards) or 'closed'."""
+        kind: 'noncard' (everything but hair/lash cards and eye overlays), 'closed', or
+        'opaque' (also without corneas: what blocks a line of sight)."""
         key = ("scene", kind)
         if key not in self._img:
             import open3d as o3d
-            faces = np.flatnonzero(self.face_class != "card") if kind == "noncard" \
-                else np.flatnonzero(self.closed_class_faces())
+            if kind == "closed":
+                faces = np.flatnonzero(self.closed_class_faces())
+            else:
+                keep = ~np.isin(self.face_class, NON_OPAQUE)
+                if kind == "opaque":
+                    clear = np.array(["cornea" in n.lower() for n in self.mat_names], bool)[self.face_prim]
+                    keep &= ~clear
+                faces = np.flatnonzero(keep)
             scn = o3d.t.geometry.RaycastingScene()
             tm = o3d.t.geometry.TriangleMesh()
             tm.vertex.positions = o3d.core.Tensor(self.Vw.astype(np.float32))
@@ -383,14 +397,29 @@ def check_holes(M, E, ctx):
                 seal = (hf[s] >= 0) & facing[s] & ~rim & (t[s] < offs[s] + max(0.0005, lp["diameter_mm"] / 2000))
                 lp["backed_by"] = sorted({M.mat_names[M.face_prim[f_]] for f_ in hf[s][seal]})
                 lp["backed"] = bool(seal.mean() >= 0.6)
+            # can any outside viewpoint see into the loop at all? An opening tucked inside a
+            # pocket (CC5's tear ducts, behind the eyeball in the inner eye corner) shows nothing
+            for lp in loops:
+                if not lp["backed"]:
+                    lp["outside_view"] = loop_outside_view(M, lp)
     nm = E.nonmanifold[closed[E.face[E.nonmanifold]]]
     for lp in loops:
         px = lp["diameter_mm"] * ctx["px_mm"]
+        hidden = not lp["backed"] and lp.get("outside_view", {}).get("seen", 1) == 0
+        lp["hidden"] = hidden
         if lp["backed"]:
             finds.append(finding("holes", "open_loop_sealed", "NEEDS_REVIEW", lp["at"], 1, size_mm=lp["diameter_mm"],
                                  value=lp["perimeter_mm"], unit="mm perimeter",
                                  note=f"opening in {lp['class']} with {', '.join(lp['backed_by'])[:60]} facing out "
                                       f"right behind it ({px:.1f} px across): sealed if that surface meets its rim"))
+        elif hidden:
+            ov = lp["outside_view"]
+            finds.append(finding("holes", "open_loop_hidden", "NEEDS_REVIEW", lp["at"], 1, size_mm=lp["diameter_mm"],
+                                 value=lp["perimeter_mm"], unit="mm perimeter",
+                                 note=f"opening in {lp['class']} that no outside viewpoint sees into: 0 of "
+                                      f"{ov['rays']} rays from the whole sphere of directions reach it past the "
+                                      f"surface ({px:.1f} px across): hidden by design if it stays covered when "
+                                      "the face animates (CC5's tear ducts sit behind the eyeball)"))
         else:
             finds.append(finding("holes", "open_loop", "FAIL", lp["at"], 3 if px >= 1 else 2,
                                  size_mm=lp["diameter_mm"], value=lp["perimeter_mm"], unit="mm perimeter",
@@ -402,17 +431,38 @@ def check_holes(M, E, ctx):
         for cl in summarise_clusters(P, np.ones(len(P)), lab_):
             finds.append(finding("holes", "nonmanifold_edge", "FAIL", cl["at"], 2, value=cl["n"],
                                  unit="edges", note="edge shared by more than two faces"))
-    open_ = [lp for lp in loops if not lp["backed"]]
+    open_ = [lp for lp in loops if not lp["backed"] and not lp["hidden"]]
     n_bad = len(open_) + int(len(nm))
     cls = "surface (single material)" if M.single_material else "skin"
     verdict = "FAIL" if n_bad else ("NEEDS_REVIEW" if loops else "PASS")
     e = entry("hard_geometry", len(open_), "open loops",
-              f"0 open boundary loops and 0 non-manifold edges on closed {cls} materials (a loop with a surface "
-              "facing out within half its diameter behind it is NEEDS_REVIEW: an opening sealed by design)",
-              verdict, nonmanifold_edges=int(len(nm)), backed_loops=len(loops) - len(open_),
+              f"0 open boundary loops and 0 non-manifold edges on closed {cls} materials (NEEDS_REVIEW instead: a "
+              "loop with a surface facing out within half its diameter behind it, an opening sealed by design; a "
+              "loop no outside viewpoint sees into, an opening hidden by design)",
+              verdict, nonmanifold_edges=int(len(nm)), backed_loops=sum(lp["backed"] for lp in loops),
+              hidden_loops=sum(lp["hidden"] for lp in loops),
               loops=[{k: ([r(x, 4) for x in v] if k in ("at", "normal") else v) for k, v in lp.items()
                       if k != "vertices"} for lp in loops[:20]])
     return e, finds, loops
+
+
+def loop_outside_view(M, lp, ndir=1000, tol=0.0005, seed=0):
+    """Rays from the whole sphere of directions, starting far outside the model, aimed at
+    points inside the loop (its centre and six points 40% of the way to its rim): how many
+    reach their point without first meeting an opaque surface (cards, eye overlays and
+    corneas let light through). 0 means no viewpoint shows the opening."""
+    rng = np.random.default_rng(seed)
+    d = rng.standard_normal((ndir, 3))
+    d /= np.linalg.norm(d, axis=1, keepdims=True)
+    cen = np.asarray(lp["at"], float)
+    ring = M.Vw[lp["vertices"]]
+    pts = [cen] + [cen + 0.4 * (q - cen) for q in ring[::max(1, len(ring) // 6)][:6]]
+    far = 2.0 * float(np.linalg.norm(M.Vw.max(0) - M.Vw.min(0))) + 1.0
+    seen = 0
+    for p in pts:
+        t, _, _ = M.cast(p[None] + d * far, -d, kind="opaque")
+        seen += int((~(t < far - tol)).sum())
+    return {"rays": int(ndir * len(pts)), "seen": seen}
 
 
 def check_cracks(M, loops, ctx, pair_mm=2.0):
@@ -518,15 +568,48 @@ def check_normals(M, E, ctx, rules):
                                 "note": "split normals at one position on smooth surface; report only"}), finds
 
 
-def check_self_intersections(M, E, ctx):
+def intersection_visibility(M, P, shots, tol=0.0005, margin=0.06):
+    """Per point: the close-up shots that see it, i.e. the first opaque surface along the
+    camera ray lies within tol of the point (an intersection point lies on both surfaces,
+    so a visible one is where the ray stops). Shots: clean_screen shot dicts."""
+    import clean_screen as cs
+    seen = [[] for _ in range(len(P))]
+    if not len(P):
+        return seen
+    for name, s in shots.items():
+        uv, z = cs.project(s, P)
+        W, H = s["res"]
+        m = margin * min(W, H)
+        inf = (z > 0) & (uv[:, 0] >= m) & (uv[:, 0] < W - m) & (uv[:, 1] >= m) & (uv[:, 1] < H - m)
+        idx = np.flatnonzero(inf)
+        if not len(idx):
+            continue
+        o = np.asarray(s["location"], float)
+        d = P[idx] - o
+        dist = np.linalg.norm(d, axis=1)
+        t, _, _ = M.cast(np.repeat(o[None], len(idx), 0), d / dist[:, None], kind="opaque")
+        for i in idx[~(t < dist - tol)]:          # nothing opaque in front of the point
+            seen[i].append(name)
+    return seen
+
+
+def check_self_intersections(M, E, ctx, shots=None, rules=None):
     """Closed-surface triangles that pass through each other. Every intersecting,
     non-coplanar triangle pair has an edge of one piercing the other, so every
     welded edge is cast as a segment (both directions, Embree via Open3D); a hit on
-    a face that shares no vertex with the edge is a piercing."""
+    a face that shares no vertex with the edge is a piercing.
+
+    With the locked close-up shots, each cluster is FAIL only when one of them sees a
+    point of its intersection curve (the first opaque surface along the camera ray is
+    the intersection itself): interpenetration a viewer can see. Clusters no close-up
+    sees (inside a crease, between touching toes, lips meeting inside the closed mouth)
+    are REPORT. Without shots every cluster is FAIL."""
     t0 = time.time()
     closedf = M.closed_class_faces()
     cls = "surface" if M.single_material else "skin x skin"
-    rule = f"0 {cls} edges piercing a non-adjacent triangle of the same surface"
+    vis_rule = (", visible in a locked close-up (the first surface along a camera ray is the intersection "
+                "itself); hidden ones are REPORT") if shots else ""
+    rule = f"0 {cls} edges piercing a non-adjacent triangle of the same surface{vis_rule}"
     if not closedf.any():
         return entry("hard_geometry", 0, "piercing edges", rule, "PASS"), []
     ent = E.uniq[closedf[E.face[E.uniq]]]
@@ -557,19 +640,61 @@ def check_self_intersections(M, E, ctx):
         pts.append(p_ray[keep])
         eids.append(idx)
     P = np.concatenate(pts)
-    n_edges = int(len(np.unique(np.concatenate(eids))))
+    E_id = np.concatenate(eids)
+    n_edges = int(len(np.unique(E_id)))
     finds = []
     n_cl = 0
+    stats = {}
     if len(P):
         lab_ = cluster_points(P, 0.005)
         n_cl = int(len(np.unique(lab_)))
-        for cl in summarise_clusters(P, np.ones(len(P)), lab_, top=20):
+        seen = intersection_visibility(M, P, shots) if shots else None
+        vis_cl, hid_cl = [], []
+        for c in np.unique(lab_):
+            s = np.flatnonzero(lab_ == c)
+            cen = P[s].mean(0)
+            at = P[s][np.argmin(np.linalg.norm(P[s] - cen, axis=1))]
+            ext = float(np.linalg.norm(P[s].max(0) - P[s].min(0))) * 1000 if len(s) > 1 else 0.0
+            cl = {"at": at, "n": int(len(s)), "edges": int(len(np.unique(E_id[s]))), "extent_mm": ext}
+            if seen is None:
+                vis_cl.append(cl)
+                continue
+            views = {}
+            for i in s:
+                for v in seen[i]:
+                    views[v] = views.get(v, 0) + 1
+            cl["views"] = views
+            cl["visible_points"] = int(sum(1 for i in s if seen[i]))
+            (vis_cl if views else hid_cl).append(cl)
+        vis_cl.sort(key=lambda d: -d["n"])
+        hid_cl.sort(key=lambda d: -d["n"])
+        for cl in vis_cl[:20]:
+            note = "closed-surface triangles pass through each other"
+            extra = {}
+            if cl.get("views"):
+                best = max(cl["views"], key=cl["views"].get)
+                note += f", visible in {len(cl['views'])} close-up(s) ({cl['visible_points']} of {cl['n']} points)"
+                extra["view"] = best
             finds.append(finding("self_intersections", "piercing", "FAIL", cl["at"],
                                  3 if cl["extent_mm"] * ctx["px_mm"] >= 2 else 2, value=cl["n"],
+                                 unit="piercing edges", size_mm=r(cl["extent_mm"], 1), note=note, **extra))
+        for cl in hid_cl[:12]:
+            finds.append(finding("self_intersections", "piercing_hidden", "REPORT", cl["at"], 1, value=cl["n"],
                                  unit="piercing edges", size_mm=r(cl["extent_mm"], 1),
-                                 note="closed-surface triangles pass through each other"))
-    return entry("hard_geometry", n_edges, "piercing edges", rule, "FAIL" if n_edges else "PASS",
-                 clusters_5mm=n_cl, edges_cast=int(len(ent)), seconds=r(time.time() - t0, 1)), finds
+                                 note="closed-surface triangles pass through each other where no locked close-up "
+                                      "sees it (inside a crease, between touching parts, inside the closed mouth)"))
+        stats = {"visible_clusters": len(vis_cl), "hidden_clusters": len(hid_cl),
+                 "visible_edges": int(sum(c["edges"] for c in vis_cl)),
+                 "hidden_edges": int(sum(c["edges"] for c in hid_cl)),
+                 "visibility": f"{len(shots)} close-up shots" if shots else "not tested (no shots): all FAIL"}
+    if not n_edges:
+        verdict = "PASS"
+    elif shots:
+        verdict = "FAIL" if stats.get("visible_clusters") else "REPORT"
+    else:
+        verdict = "FAIL"
+    return entry("hard_geometry", n_edges, "piercing edges", rule, verdict,
+                 clusters_5mm=n_cl, edges_cast=int(len(ent)), seconds=r(time.time() - t0, 1), **stats), finds
 
 
 def check_slivers_folds(M, E, ctx, rules):
@@ -735,7 +860,7 @@ def image_groups(M):
     """Base-colour images used by opaque parts -> set of classes using them."""
     groups = {}
     for k, src in enumerate(M.prim_base):
-        if src is None or M.prim_class[k] == "card":
+        if src is None or M.prim_class[k] in NON_OPAQUE:
             continue
         groups.setdefault(src, set()).add(M.prim_class[k])
     return groups
@@ -1163,9 +1288,13 @@ def check_baked_lighting(M, ctx, rules, max_faces=150_000, nray=24):
 
 def check_materials(M, ctx, rules):
     """PBR sanity per material: metallic on dielectrics, skin roughness, corneas,
-    alpha mode of cards."""
+    alpha mode of cards. A converted FBX, OBJ or .blend carries no glTF alpha mode (the
+    importer picks one), so card alpha is REPORT there: the engine's material decides."""
     out, finds = {}, []
     verdict = {"metallic": "PASS", "skin_roughness": "PASS", "cornea": "PASS", "card_alpha": "PASS"}
+    src_fmt = (ctx.get("source_format") or "glb").lower().lstrip(".")
+    alpha_known = src_fmt in ("glb", "gltf")
+    unknown_cards = []
     skinf = M.skin_faces()
     seen = {}
     for k, name in enumerate(M.mat_names):
@@ -1211,21 +1340,33 @@ def check_materials(M, ctx, rules):
             cen = M.Vw[M.Fw[faces]].mean(1).mean(0)
             finds.append(finding("materials", "cornea", "FAIL", cen, 2, value=r(np.median(rou), 2),
                                  unit="roughness", note=f"{name}: OPAQUE, roughness {np.median(rou):.2f}"))
-        if cls == "card" and e["alpha_mode"] == "BLEND":
+        if cls == "card" and not alpha_known:
+            e["alpha_mode_source"] = f"{src_fmt.upper()} importer default (the file stores no glTF alpha mode)"
+            unknown_cards.append(f"{name} ({e['alpha_mode']} on import)")
+        elif cls == "card" and e["alpha_mode"] == "BLEND":
             e["flags"].append("alpha BLEND on a card: per-object sorting flickers in-engine; use MASK (alpha "
                               "test) or dithered alpha")
             verdict["card_alpha"] = "FAIL"
             cen = M.Vw[M.Fw[faces]].mean(1).mean(0)
             finds.append(finding("materials", "card_alpha", "FAIL", cen, 2, value=None,
                                  note=f"{name}: alphaMode BLEND"))
+        if cls == "overlay":
+            e["note"] = "eye overlay (tear line or eye occlusion): alpha-blended by design, not a card"
         out[name] = e
+    if unknown_cards:
+        verdict["card_alpha"] = "REPORT"
+        verdict["card_alpha_note"] = (f"the model was converted from {src_fmt.upper()}, which stores no glTF alpha "
+                                      f"mode: {', '.join(unknown_cards)[:200]} shows Blender's import choice, not "
+                                      "what the engine will use; set the card materials to alpha test (MASK) or "
+                                      "dithered alpha in the engine and check them there")
     return out, verdict, finds
 
 
 # ================================================================================ run
 
-def run_static(M, ctx, rules, landmarks, fast=False):
-    """Every render-free check. Returns (checks, findings, extras)."""
+def run_static(M, ctx, rules, landmarks, fast=False, shots=None):
+    """Every render-free check. Returns (checks, findings, extras). shots: the locked
+    close-up cameras; self-intersections they cannot see are REPORT instead of FAIL."""
     checks, finds, extra, t = {}, [], {}, {}
 
     def tick(name, t0):
@@ -1255,7 +1396,7 @@ def run_static(M, ctx, rules, landmarks, fast=False):
     finds += f
     tick("hard_geometry", t0)
     t0 = time.time()
-    checks["self_intersections"], f = check_self_intersections(M, E, ctx)
+    checks["self_intersections"], f = check_self_intersections(M, E, ctx, shots=shots, rules=rules)
     finds += f
     tick("self_intersections", t0)
     t0 = time.time()
@@ -1313,7 +1454,8 @@ def run_static(M, ctx, rules, landmarks, fast=False):
     checks["cornea"] = entry("materials", mv["cornea"], None, f"corneas transparent or glossy (roughness <= "
                              f"{rules['cornea_rough_max']})", mv["cornea"])
     checks["card_alpha"] = entry("materials", mv["card_alpha"], None, "hair and lash cards use alphaMode MASK or "
-                                 "dithering, not BLEND", mv["card_alpha"])
+                                 "dithering, not BLEND (REPORT when the model came from a format without glTF "
+                                 "alpha modes)", mv["card_alpha"], note=mv.get("card_alpha_note"))
     for k in ("metallic", "skin_roughness", "cornea", "card_alpha"):
         checks[k]["value"] = None
     extra["timing"] = t

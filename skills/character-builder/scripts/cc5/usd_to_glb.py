@@ -12,9 +12,9 @@ and its materials are MDL, so this script:
   otherwise from the USD's Materials/Textures folder);
 - drops CC_Base_EyeOcclusion and CC_Base_TearLine (alpha-only overlays that render opaque
   without CC5's shader) unless --keep-overlays;
-- for a USD exported at SubD level 1 or more, which holds each mesh twice (the level-0 prim
-  and a subdivided copy named <mesh>_0), keeps only the subdivided copy under the plain name
-  (--keep-duplicates to keep both).
+- for a USD exported at SubD level 1 or more, which holds each mesh once per level (the
+  level-0 prim, then <mesh>_0 at level 1, <mesh>_1 at level 2, ...), keeps only the finest
+  copy under the plain name (--keep-duplicates to keep them all).
 The GLB is Y up, metres, no skin, no morphs. Prints the part extents and one JSON line
 starting with "[usd_to_glb]".
 """
@@ -42,17 +42,25 @@ if not keep_overlays:
     for o in list(sc.objects):
         if o.type == "MESH" and (o.name.startswith("CC_Base_EyeOcclusion") or o.name.startswith("CC_Base_TearLine")):
             bpy.data.objects.remove(o, do_unlink=True)
-# A USD exported at SubD level N (export_base posed_usd_subdiv) holds every mesh twice: the
-# level-0 prim and a subdivided copy named <mesh>_0. Keep the finer copy under the plain name.
+# A USD exported at SubD level N (export_base posed_usd_subdiv) holds every mesh once per level:
+# the level-0 prim, then <mesh>_0 (level 1), <mesh>_1 (level 2), ... Keep the finest copy under
+# the plain name.
 dropped_level0 = []
 if "--keep-duplicates" not in argv:
     by_name = {o.name: o for o in sc.objects if o.type == "MESH"}
     for name, o in list(by_name.items()):
-        twin = by_name.get(name + "_0")
-        if twin is not None and len(twin.data.vertices) > len(o.data.vertices):
-            dropped_level0.append(name)
-            bpy.data.objects.remove(o, do_unlink=True)
-            twin.name = name
+        copies = [by_name[name + "_%d" % k] for k in range(8) if name + "_%d" % k in by_name]
+        if not copies:
+            continue
+        group = [o] + copies
+        best = max(group, key=lambda m: len(m.data.vertices))
+        if best is o:
+            continue
+        for m in group:
+            if m is not best:
+                bpy.data.objects.remove(m, do_unlink=True)
+        best.name = name
+        dropped_level0.append({"name": name, "kept_verts": len(best.data.vertices), "copies": len(group) - 1})
 usd_objs = list(sc.objects)
 tex_dirs = []
 uv_copied = []

@@ -1,15 +1,16 @@
 """Check a CC5 FBX export inside Blender: skeleton, blendshapes, materials, irises, teeth and eyes.
 
   blender -b --factory-startup -P fbx_check.py -- IN.fbx OUT_PREFIX [--ref-obj BIND.obj]
-          [--iris "#rrggbb"] [--base-verts N] [--no-render]
+          [--iris "#rrggbb"] [--base-verts N [--level L]] [--no-render]
 
 Writes OUT_PREFIX.json, and OUT_PREFIX_full.png, _face.png, _face_expr.png (Workbench,
 textured) unless --no-render. Prints one line starting with "[fbx_check]".
 
 Checks
 - skeleton: bone count and the CC bones a humanoid needs;
-- meshes: vertices (with --base-verts, the level-0 body count, the subdivision ratio),
-  skin weights, shape keys with known expression and viseme names;
+- meshes: vertices (with --base-verts, the level-0 body count, the subdivision ratio; with
+  --level, whether it is within 15% of 4^level), skin weights, shape keys with known
+  expression and viseme names, and the eye overlays (tear line, eye occlusion) when exported;
 - materials: textures per material; skin normal maps' flatness (a neutral map reads as
   mean (0.5, 0.5, 1.0) with no spread);
 - irises: mean colour of the iris ring in each eye and cornea base-colour map ("grey"
@@ -49,6 +50,7 @@ def opt(name, default=None):
 ref_obj = opt("--ref-obj")
 iris_want = opt("--iris")
 base_verts = int(opt("--base-verts", 0))
+level = int(opt("--level")) if opt("--level") is not None else None
 render = "--no-render" not in argv
 os.makedirs(os.path.dirname(out) or ".", exist_ok=True)
 info = {"fbx": fbx}
@@ -126,11 +128,18 @@ for o in meshes:
         d["expression_keys_found"] = [k for k in EXPR if k in keys]
         d["sample_keys"] = keys[1:9]
     info["meshes"].append(d)
+info["eye_overlays"] = [{"name": o.name, "verts": len(o.data.vertices),
+                         "shape_keys": max(0, len(o.data.shape_keys.key_blocks) - 1) if o.data.shape_keys else 0}
+                        for o in meshes if "TearLine" in o.name or "EyeOcclusion" in o.name]
 body = find_mesh("CC_Base_Body", "Body")
 if body:
     info["body"] = {"name": body.name, "verts": len(body.data.vertices)}
     if base_verts:
         info["body"]["subdivision_ratio"] = round(len(body.data.vertices) / base_verts, 2)
+        if level is not None:
+            # Catmull-Clark on a quad base: about 4x the vertices per level
+            info["body"]["subdivision_expected"] = 4 ** level
+            info["body"]["subdivision_ok"] = abs(len(body.data.vertices) / base_verts / 4 ** level - 1) < 0.15
 
 
 # ---------------------------------------------------------------- materials, normal maps, irises
@@ -404,6 +413,12 @@ if render and body:
     H = zmax - zmin
     cx, cy = float(bco[:, 0].mean()), float(bco[:, 1].mean())
     look = Vector((-fwd[0], -fwd[1], 0.0))
+
+    # the eye overlays need CC5's eye shaders: Blender's import draws them as opaque white lids
+    for o in meshes:
+        if "TearLine" in o.name or "EyeOcclusion" in o.name:
+            o.hide_render = True
+            info.setdefault("renders_hide", []).append(o.name)
 
     def shot(path, zc, dist, lens):
         cam_d.lens = lens

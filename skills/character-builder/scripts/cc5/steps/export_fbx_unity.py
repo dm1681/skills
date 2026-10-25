@@ -11,7 +11,12 @@ ARGS
   variant       "bind" (default: bind pose, no motion) or "current_pose" (the pose below,
                 exported as a one-frame motion)
   pose          pose spec or .pose.json path, for variant current_pose
-  subdivision   output subdivision level (default 1). 0 exports the base mesh as is
+  subdivision   output subdivision level (default 2, the face-rig deliverable: level 1 left 18% of
+                a CC5 body's edge length faceted at inspect scale; 1 stays available). 0 exports
+                the base mesh as is
+  eye_overlays  default true: keep CC_Base_TearLine and CC_Base_EyeOcclusion, the alpha-blended
+                overlays of CC5's eye system that its Unity shaders use (wet lid margin, soft
+                corner shadow). false adds RemoveTearLineAndOcclusion
   subdiv_mode   "auto" (default): SetExportLevel(N) when the avatar has HD SubD levels
                 (GetMaxSubdivMeshLevel() >= N, the Unity Pipeline plugin's route), otherwise
                 SwitchSubdivMeshLevel(N) for the export and back afterwards (works on CC3+
@@ -34,7 +39,9 @@ av = avatar_from(ARGS)
 out = ARGS["out"]
 ensure_dir(out)
 variant = ARGS.get("variant", "bind")
-o1 = ["ExportPbrTextureAsImageInOneDirectory", "RemoveTearLineAndOcclusion"]
+o1 = ["ExportPbrTextureAsImageInOneDirectory"]
+if not ARGS.get("eye_overlays", True):
+    o1.append("RemoveTearLineAndOcclusion")
 if ARGS.get("fbx_key", True):
     o1.append("FbxKey")
 o2 = ["UnityPreset", "RenameDuplicateMaterialName"]
@@ -68,7 +75,7 @@ elif variant == "bind":
 else:
     raise ValueError("variant must be 'bind' or 'current_pose'")
 
-level = int(ARGS.get("subdivision", 1))
+level = int(ARGS.get("subdivision", 2))
 mode = ARGS.get("subdiv_mode", "auto")
 sub = {"requested": level, "before": subdivision_info(av)}
 keep = prev_level = None

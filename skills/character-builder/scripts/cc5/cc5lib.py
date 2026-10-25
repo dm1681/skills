@@ -258,10 +258,133 @@ def read_pose(pose):
     return dict(pose)
 
 
+# ---------------------------------------------------------------- pose relative to the bind pose
+#
+# A Layer key is a rotation applied on top of the bone's current rest (local_posed =
+# key * local_rest), and CC5's rest is a stance that differs from the bind pose
+# (BasisTransform, what the skin is bound to) by a few degrees per bone. AdjustBonesToFitMorph
+# moves the bind but not the stance: on a refit bodybuilder the thighs' stance-to-bind offset
+# went from 1.4 to 3.3 deg, so the same keys swung the legs 3 deg further than on the base the
+# wrap was made on (feet 3.6 cm out, 5 cm forward: the "lower-leg offset"). A skin rotation
+# (posed world rotation times the inverse bind world rotation) is what the mesh follows, so a
+# pose recorded as skin rotations reproduces the same deformation on any avatar refit from
+# that base. Quaternions are (w, x, y, z); world = parent_world * local.
+
+def _quat(rq):
+    return (float(rq.W()), float(rq.X()), float(rq.Y()), float(rq.Z()))
+
+
+def _quat_inv(q):
+    w, x, y, z = q
+    n = w * w + x * x + y * y + z * z or 1.0
+    return (w / n, -x / n, -y / n, -z / n)
+
+
+def _quat_angle_deg(q):
+    n = math.sqrt(sum(c * c for c in q)) or 1.0
+    return math.degrees(2.0 * math.acos(min(1.0, abs(q[0]) / n)))
+
+
+class _Skeleton:
+    """Bind (composed BasisTransform) and rest world rotations of an avatar's bones."""
+
+    def __init__(self, av):
+        self.skc = av.GetSkeletonComponent()
+        self.skin = {b.GetName(): b for b in self.skc.GetSkinBones()}
+        root = self.skc.GetRootBone()
+        self.root_id = root.GetID() if root is not None else None
+        self._bind = {}
+
+    def top(self, node):
+        return node.GetParent() is None or node.GetID() == self.root_id
+
+    def world_bind(self, node):
+        key = node.GetID()
+        if key not in self._bind:
+            if self.top(node):
+                q = _quat(node.WorldTransform().R())     # never keyed: rest = bind = posed
+            else:
+                q = _quat_mul(self.world_bind(node.GetParent()), _quat(node.BasisTransform().R()))
+            self._bind[key] = q
+        return self._bind[key]
+
+
+def skin_rotations(av):
+    """{bone: [w, x, y, z]}: posed world rotation times inverse bind world rotation, for every
+    skin bone of an avatar as it is now posed (call after the pose was rendered)."""
+    sk = _Skeleton(av)
+    return {n: [round(c, 7) for c in _quat_mul(_quat(b.WorldTransform().R()), _quat_inv(sk.world_bind(b)))]
+            for n, b in sk.skin.items()}
+
+
+def _key_layer(ctrl, q):
+    ctrl.ClearKeys()
+    if q[0] < 0:
+        q = tuple(-c for c in q)
+    w = max(-1.0, min(1.0, q[0]))
+    ang = 2.0 * math.acos(w)
+    s = math.sqrt(max(1e-12, 1.0 - w * w))
+    axis = (q[1] / s, q[2] / s, q[3] / s) if ang > 1e-9 else (0.0, 0.0, 1.0)
+    rq = RLPy.RQuaternion()
+    rq.FromAxisAngle(RLPy.RVector3(*axis), ang)
+    u = RLPy.RQuaternion()
+    u.FromAxisAngle(RLPy.RVector3(0, 0, 1), 0.0)
+    ctrl.SetValue(RLPy.RTime.FromValue(0), RLPy.RTransform(1.0, RLPy.RVector3(1, 1, 1), u, rq, RLPy.RVector3(0, 0, 0)))
+
+
+def apply_skin_rotations(av, rots, eval_png):
+    """Key every bone in `rots` so its skin rotation equals the recorded one, then check.
+    Keys are computed from the unkeyed rest (existing layer keys are cleared first)."""
+    sk = _Skeleton(av)
+    clip = sk.skc.GetClip(0)
+    ctrls = {}
+    for name, b in sk.skin.items():
+        c = clip.GetControl("Layer", b)
+        if c is not None:                                   # some skin bones have no Layer control
+            c.ClearKeys()
+            ctrls[name] = c
+    ensure_dir(eval_png)
+    RLPy.RGlobal.RenderImage(eval_png)
+    posed = {}
+
+    def posed_world(node):
+        key = node.GetID()
+        if key not in posed:
+            name = node.GetName()
+            if sk.top(node):
+                q = _quat(node.WorldTransform().R())
+            elif name in rots and name in ctrls:
+                q = _quat_mul(tuple(rots[name]), sk.world_bind(node))
+            else:                                           # unkeyed: follows its parent
+                q = _quat_mul(posed_world(node.GetParent()), _quat(node.LocalTransform().R()))
+            posed[key] = q
+        return posed[key]
+
+    keys = {}
+    for name, b in sk.skin.items():
+        if name not in rots or name not in ctrls or sk.top(b):
+            continue
+        parent_q = posed_world(b.GetParent())
+        keys[name] = _quat_mul(_quat_mul(_quat_inv(parent_q), posed_world(b)), _quat_inv(_quat(b.LocalTransform().R())))
+    for name, q in keys.items():
+        _key_layer(ctrls[name], q)
+    RLPy.RGlobal.RenderImage(eval_png)
+    got = skin_rotations(av)
+    err = {n: _quat_angle_deg(_quat_mul(tuple(got[n]), _quat_inv(tuple(rots[n])))) for n in rots if n in got}
+    worst = max(err, key=err.get) if err else None
+    return {"mode": "skin_rotations", "bones_keyed": len(keys), "bones_missing": sorted(set(rots) - set(sk.skin))[:20],
+            "no_layer_control": sorted(n for n in sk.skin if n not in ctrls)[:20],
+            "max_error_deg": round(err[worst], 4) if worst else None, "worst_bone": worst,
+            "max_key_deg": round(max((_quat_angle_deg(q) for q in keys.values()), default=0.0), 3)}
+
+
 def apply_pose(av, pose, eval_png):
     """pose: {"file": optional .rlPose, "keys": [{"bone": B, "axis": [x,y,z], "deg": d} |
-    {"bone": B, "rotations": [[[x,y,z], d], ...]}]} or a path to such a JSON file.
-    Keys are evaluated with a render, so later reads and exports see them."""
+    {"bone": B, "rotations": [[[x,y,z], d], ...]}], "skin_rotations": optional {bone: [w,x,y,z]}}
+    or a path to such a JSON file. With skin_rotations (pose_reference step, fit_body) every
+    bone is keyed to reproduce those skin rotations and "keys" are ignored: this poses an
+    avatar whose bones were refit (a morph with AdjustBonesToFitMorph) exactly like the base
+    it came from. Keys are evaluated with a render, so later reads and exports see them."""
     pose = read_pose(pose)
     if not pose:
         return {}
@@ -269,6 +392,13 @@ def apply_pose(av, pose, eval_png):
         RLPy.RScene.SelectObject(av)
         with silent():
             timed("LoadFile pose %s" % os.path.basename(pose["file"]), RLPy.RFileIO.LoadFile, pose["file"])
+    if pose.get("skin_rotations"):
+        info = apply_skin_rotations(av, pose["skin_rotations"], eval_png)
+        info["source"] = pose.get("skin_rotations_source")
+        log("pose applied as skin rotations", json.dumps(info)[:400])
+        if info["max_error_deg"] is not None and info["max_error_deg"] > 0.05:
+            log("WARNING: skin rotations reproduced only to %.3f deg (%s)" % (info["max_error_deg"], info["worst_bone"]))
+        return info
     for k in pose.get("keys", []):
         rots = k.get("rotations") or [[k.get("axis", [0, 0, 1]), k["deg"]]]
         key_bone(av, k["bone"], rots)

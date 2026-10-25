@@ -232,6 +232,11 @@ def main():
     meshes = [o for o in scene.objects if o.type == "MESH"]
     if not meshes:
         raise SystemExit("preview.py: the model has no meshes")
+    # CC5's eye overlays (tear line, eye occlusion) need CC5's eye shaders; Blender's FBX import
+    # renders them as opaque white lids, so they stay out of the preview (they still animate)
+    overlays = [o for o in meshes if "TearLine" in o.name or "EyeOcclusion" in o.name]
+    for o in overlays:
+        o.hide_render = True
     if a.anim:
         borrow_action(a.anim, arms, meshes, scene)
     action, (f0, f1) = find_action(arms, scene)
@@ -275,6 +280,7 @@ def main():
                       "frames_rendered": frames, "max_vertex_move_m": round(moves, 4),
                       "moves": moves > 0.005},
         "height_m": round(height, 3),
+        "hidden_eye_overlays": [o.name for o in overlays],
     }
     out.with_suffix(".json").write_text(json.dumps(report, indent=2))
     print("[preview] " + json.dumps(report))

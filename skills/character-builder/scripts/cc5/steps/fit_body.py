@@ -27,7 +27,9 @@ ARGS
   avatar      (required) .ccAvatar to start from (a CC5 base, e.g. Neutral_M)
   masks       (required) silhouette_target.py output (.npz)
   save        (required) output .ccAvatar; the pose goes to <save>.pose.json (a .ccAvatar
-              does not keep pose keys; export_base / posed_readback take that file as "pose")
+              does not keep pose keys; export_base / posed_readback take that file as "pose").
+              It holds the keys and the pose's skin rotations, which pose a morph of this
+              avatar exactly like the avatar itself (see cc5lib.apply_pose)
   meshes      default ["CC_Base_Body"]: meshes rasterised for the avatar's silhouette
   strip       optional strip spec applied first (see base_build), e.g. hair the target lacks
   pose_params default {"arm": [-10, 45], "thigh": [-15, 15]}: degrees about the bones' local Z,
@@ -318,8 +320,14 @@ s2, i2 = score(V, k)
 RESULT["final"] = {"score": round(s2, 4), "iou": {v: round(x, 4) for v, x in i2.items()}, "k": k}
 overlay(V, k, os.path.join(odir, stem + "_final.png"))
 pose_path = os.path.splitext(save)[0] + ".pose.json"
+spec_out = pose_spec(pose)
+# skin rotations of the fitted pose: later steps reproduce them on a morphed avatar whose
+# bones AdjustBonesToFitMorph refit (the same keys would pose it differently)
+spec_out["skin_rotations"] = skin_rotations(av)
+spec_out["skin_rotations_source"] = {"avatar": save, "note": "fit_body final pose; skin rotation = posed world * "
+                                     "inverse bind world"}
 with open(pose_path, "w", encoding="utf-8") as f:
-    json.dump(pose_spec(pose), f, indent=1)
+    json.dump(spec_out, f, indent=1)
 RESULT["pose"] = {"degrees": pose, "file": pose_path}
 RESULT["sliders"] = {key: {"id": ids[key], "weight": W[key], "start": start_w[key], "bounds": bounds[key]}
                      for key in ids if W[key] != start_w[key]}

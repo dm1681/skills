@@ -12,6 +12,11 @@ moved there through the inverse of the align similarity, and the composite's clo
 clearance (which needs the wrap's own topology) is skipped. This makes the finished,
 naked character comparable with reference art that shows hair and clothes: the gate
 frames the full-body shot on the silhouette's top row, so a bald model is scaled up.
+A CC5 export does not sit exactly in the wrap's world (a morph with refit bones came out
+1.2 cm behind and 0.4 cm below it), and hair, brows and beard placed for the wrap then
+float off the face or sink into it. With onto_align 'head' (default) the dressing first
+moves by the translation that fits the wrap's head skin onto the model's (point-to-surface
+ICP, translation only), as the hair layer follows the head bone in an engine.
 """
 import json
 
@@ -25,6 +30,44 @@ from .bake import welded_normals
 from .models import Base, Target
 from .nicp import cloth_clearance
 from .ws import LABELS
+
+
+def head_skin(g):
+    """(positions, faces) of a GLB's Std_Skin_Head primitives (any _cm or .001 suffix)."""
+    _, mats = glb.prim_names(g)
+    P, F, off = [], [], 0
+    for k, m in enumerate(mats):
+        if not m.startswith("Std_Skin_Head"):
+            continue
+        rows = glb.rows_of(g, k)
+        P.append(g.P[rows])
+        F.append(g.F[glb.faces_of(g, k)] - rows[0] + off)
+        off += len(rows)
+    return (np.concatenate(P), np.concatenate(F)) if P else (None, None)
+
+
+def head_shift(ws, G, rounds=8):
+    """Translation (base glTF world) that carries the wrap's head skin onto model G's."""
+    W = mk.GLB(str(ws.output("handoff_wrapped_posed")))
+    Pw, Fw = head_skin(W)
+    Pg, _ = head_skin(G)
+    if Pw is None or Pg is None:
+        return np.zeros(3), {"skipped": "no Std_Skin_Head in the wrap or the model"}
+    Q = Pg[np.linspace(0, len(Pg) - 1, min(6000, len(Pg))).astype(int)]
+    cs = Caster(Pw, Fw)
+    t = np.zeros(3)
+    keep = np.ones(len(Q), bool)
+    for r in range(rounds):
+        q, _, _ = cs.closest(Q - t)
+        d = Q - q
+        res = np.linalg.norm(d - t, axis=1)
+        if r >= 2:
+            keep = res < max(3 * np.median(res), 0.002)       # drop parts the wrap does not share
+        t = d[keep].mean(0)
+    res = np.linalg.norm(Q - t - cs.closest(Q - t)[0], axis=1)
+    return t, {"translation_mm": np.round(t * 1000, 2).tolist(), "points": int(keep.sum()),
+               "residual_mm_p50_p90": [round(float(np.percentile(res, 50) * 1000), 2),
+                                       round(float(np.percentile(res, 90) * 1000), 2)]}
 
 
 def run(ws, onto=None, out=None):
@@ -84,8 +127,12 @@ def run(ws, onto=None, out=None):
         bf = Base(ws.input("base"), ws.input("base_front")).frame
         Ti = np.linalg.inv(np.load(ws.output("align"))["Tm"])
 
+        shift = np.zeros(3)
+        if ws.param("onto_align") == "head":
+            shift, info["onto_align"] = head_shift(ws, G)
+
         def to_dst(P):
-            return bf.from_rig(T.frame.to_rig(P) @ Ti[:3, :3].T + Ti[:3, 3])
+            return bf.from_rig(T.frame.to_rig(P) @ Ti[:3, :3].T + Ti[:3, 3]) + shift
 
         def nrm_dst(N):
             n = bf.vec_from_rig(T.frame.vec_to_rig(N) @ Ti[:3, :3].T)

@@ -6,7 +6,7 @@
 
   make_target.py --bind BIND.obj --posed POSED.glb --wrapped WRAPPED.glb --out TARGET.obj
                  [--wrapped-rows ROWS.npy] [--wrapped-xform M.json] [--report R.json]
-                 [--no-rigid-eyes] [--no-rigid-mouth] [--no-rigid-extremities]
+                 [--no-rigid-eyes] [--no-rigid-mouth] [--extremities similarity|translate|free]
 
 BIND.obj     export_base's <name>_bind.obj (bind pose, cm, with materials)
 POSED.glb    usd_to_glb.py output of export_base's <name>_posed.usd (the pose the wrap was made in)
@@ -22,7 +22,12 @@ Then, unless switched off:
   socket's affine map makes the irises sit high); the tear-duct openings and two rings
   around them ride with the eyeball;
 - teeth and tongue follow a similarity fitted to the head skin around them;
-- hands and feet move with the mean of their wrist or ankle band, or the fingers contort.
+- hands and feet move rigidly, or the fingers contort: each takes the similarity (rotation,
+  translation, scale clamped to 0.8-1.25) that best fits the wrap's displacement of the
+  hand or foot, fading into the free displacement across the wrist or ankle band. A
+  translation alone (--extremities translate, the old rule) kept a bodybuilder's hands and
+  feet at the base's size and angle: the wrap had them 16-18% larger and turned 5-11 deg,
+  which cost the round trip's gate silhouette most of what it lost against the wrap.
 Unmatched vertices (eye occlusion, tear line) copy the nearest matched vertex's displacement.
 Writes TARGET.obj in the bind OBJ's layout (+ .mtl). Feed it to transplant_key.py next.
 Prints a JSON report (also to --report).
@@ -41,7 +46,7 @@ import cc5mesh as cm  # noqa: E402
 
 
 def make_target(bind, posed, wrapped=None, wrapped_rows=None, xform=None, rigid_eyes=True, rigid_mouth=True,
-                rigid_extremities=True, uv_tol=2e-4):
+                rigid_extremities=True, uv_tol=2e-4, extremities="similarity", extremity_scale=(0.8, 1.25)):
     t0 = time.time()
     obj = cm.Obj(bind)
     gp = cm.Glb(posed)
@@ -84,15 +89,30 @@ def make_target(bind, posed, wrapped=None, wrapped_rows=None, xform=None, rigid_
         rep["unmatched_filled_from_nearest"] = {"verts": int(len(fill)), "dist_p50_max": cm.pct(dn, (50, 100))}
     fr = cm.Frame(obj)
     rep["frame"] = {"up": fr.up.tolist(), "forward": np.round(fr.fwd, 3).tolist(), "height": round(fr.height, 2)}
-    if rigid_extremities:
+    if rigid_extremities and extremities != "free":
         ext = []
         for b in cm.extremity_bands(obj, fr):
-            Dm = D[b["band"]].mean(0)
-            w = b["w"][b["region"]][:, None]
-            D[b["region"]] = w * Dm + (1 - w) * D[b["region"]]
-            ext.append({"part": b["part"], "side": b["side"], "verts": int(len(b["region"])),
-                        "band_mean": np.round(Dm, 3).tolist()})
-        rep["extremities"] = ext
+            reg = b["region"]
+            w = b["w"][reg][:, None]
+            info = {"part": b["part"], "side": b["side"], "verts": int(len(reg))}
+            if extremities == "similarity":
+                core = reg[b["w"][reg] > 0.999]                     # the hand or foot proper
+                P0 = obj.V[core]
+                s_, R_, t_ = cm.similarity(P0, P0 + D[core])
+                s_c = float(np.clip(s_, *extremity_scale))
+                c0 = P0.mean(0)
+                Prig = (s_c * (obj.V[reg] - c0)) @ R_.T + (s_ * R_ @ c0 + t_)
+                Drig = Prig - obj.V[reg]
+                rot = float(np.degrees(np.arccos(np.clip((np.trace(R_) - 1) / 2, -1, 1))))
+                res = np.linalg.norm(Prig[np.isin(reg, core)] - (P0 + D[core]), axis=1)
+                info.update(scale=round(s_c, 4), scale_raw=round(float(s_), 4), rotate_deg=round(rot, 2),
+                            residual_p50_p90=[round(float(np.median(res)), 3), round(float(np.percentile(res, 90)), 3)])
+            else:
+                Drig = np.repeat(D[b["band"]].mean(0)[None], len(reg), 0)
+                info["band_mean"] = np.round(Drig[0], 3).tolist()
+            D[reg] = w * Drig + (1 - w) * D[reg]
+            ext.append(info)
+        rep["extremities"] = {"rule": extremities, "parts": ext}
     T = obj.V + D
     if rigid_eyes:
         eyes = []
@@ -131,10 +151,13 @@ def main(argv=None):
     ap.add_argument("--uv-tol", type=float, default=2e-4)
     ap.add_argument("--no-rigid-eyes", action="store_true")
     ap.add_argument("--no-rigid-mouth", action="store_true")
-    ap.add_argument("--no-rigid-extremities", action="store_true")
+    ap.add_argument("--extremities", default="similarity", choices=("similarity", "translate", "free"),
+                    help="hands and feet: rigid similarity (default), rigid band-mean translation, or free")
+    ap.add_argument("--no-rigid-extremities", action="store_true", help="same as --extremities free")
     a = ap.parse_args(argv)
     obj, T, rep = make_target(a.bind, a.posed, a.wrapped, a.wrapped_rows, a.wrapped_xform,
-                              not a.no_rigid_eyes, not a.no_rigid_mouth, not a.no_rigid_extremities, a.uv_tol)
+                              not a.no_rigid_eyes, not a.no_rigid_mouth, not a.no_rigid_extremities, a.uv_tol,
+                              extremities=a.extremities)
     rep["out"] = str(obj.write(a.out, T))
     txt = json.dumps(rep, indent=1)
     if a.report:

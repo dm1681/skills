@@ -12,7 +12,7 @@ defects only visible on the surface (spurious edges, foreign colour, streaks).
 
   clean.py run MESH --out DIR [--front-axis=AXIS] [--ref ART.png] [--prev DIR]
                [--display inspect|desk] [--fast] [--rules RULES.json] [--no-studio]
-               [--blender EXE]
+               [--blender EXE] [--design 'NAME=REGION[,REGION...]' ...]
   clean.py selftest [--out DIR]
 
 run       writes DIR/clean.json (every check: value, unit, rule, verdict, evidence,
@@ -23,9 +23,12 @@ run       writes DIR/clean.json (every check: value, unit, rule, verdict, eviden
           removed, persisting and new, both mapped through the mesh's world when the
           two meshes share one). Prints one JSON summary. MESH is a GLB, or an FBX,
           OBJ or .blend that model_to_glb.py first writes as a rest-pose GLB in DIR.
+          --design names a feature the reference art shows (body hair, face markings)
+          and its regions: texture findings there are grouped and never gate.
 selftest  injects holes, a crack, a blob, a texture seam, a streak, a shading
-          gradient and JPEG blocking into a synthetic textured mesh and reports recall
-          and false positives per detector (no Blender needed).
+          gradient, JPEG blocking, and a visible and a hidden self-intersection into a
+          synthetic textured mesh and reports recall and false positives per detector
+          (no Blender needed).
 
 Display scales (--display): inspect = the head fills ~1000 px (4.4 screen px per
 character mm); desk = the whole 1.75 m body ~900 px tall (0.5 px/mm). Close-up
@@ -234,6 +237,63 @@ def merge_findings(finds, radius):
     return out
 
 
+DESIGN_DETECTORS = ("spurious_edges", "thin_streaks", "foreign_colour")
+
+
+def parse_design(specs):
+    """--design 'NAME=REGION[,REGION...]' -> [(name, [set of words], ...)]. A region is a
+    few words that must all appear in a finding's region name ('torso front' matches
+    'torso, left front'; 'arm' matches 'left arm')."""
+    import re
+    out = []
+    for s in specs or []:
+        if "=" not in s:
+            raise SystemExit(f"--design {s!r}: write NAME=REGION[,REGION...], e.g. 'body hair=torso front,arm,leg'")
+        name, regs = s.split("=", 1)
+        sets = [set(re.findall(r"[a-z]+", r.lower())) for r in regs.split(",") if r.strip()]
+        if not name.strip() or not sets:
+            raise SystemExit(f"--design {s!r}: needs a name and at least one region")
+        out.append((name.strip(), sets))
+    return out
+
+
+def apply_design(finds, design):
+    """Group soft texture findings (spurious edges, foreign colour, streaks) that lie in a
+    region where the reference art shows a design feature (body hair, face markings): one
+    REPORT finding per feature and region, never gating. Nothing else is touched."""
+    import re
+    if not design:
+        return finds, {}
+    groups, keep = {}, []
+    for f in finds:
+        words = set(re.findall(r"[a-z]+", (f.get("region") or "").lower()))
+        hit = None
+        if f["detector"] in DESIGN_DETECTORS and f["verdict"] != "PASS":
+            hit = next((name for name, sets in design if any(s <= words for s in sets)), None)
+        if hit:
+            groups.setdefault((hit, f["region"]), []).append(f)
+        else:
+            keep.append(f)
+    summary = {}
+    for (name, region), fs in groups.items():
+        fs.sort(key=lambda f: (VERDICT_RANK[f["verdict"]], -(f.get("size_mm") or 0)))
+        g = {k: v for k, v in fs[0].items() if k not in ("dense", "lab", "colour_vs_ref_dE", "colour_in_ref", "prev")}
+        by = {}
+        for f in fs:
+            by[f["detector"]] = by.get(f["detector"], 0) + 1
+        was = {}
+        for f in fs:
+            was[f["verdict"]] = was.get(f["verdict"], 0) + 1
+        g.update(check="design_features", detector="design", verdict="REPORT", severity=0, design=name,
+                 value=len(fs), unit="findings grouped", grouped=by, grouped_verdicts=was,
+                 views=sorted({v for f in fs for v in (f.get("views") or [f.get("view")]) if v}),
+                 note=f"design: {name}, which the reference art shows ({', '.join(f'{n} {k}' for k, n in by.items())} "
+                      f"grouped in {region}); judge once that it reads as in the art, not stroke by stroke")
+        keep.append(g)
+        summary.setdefault(name, {})[region] = {"findings": len(fs), "by_detector": by, "verdicts_before": was}
+    return keep, summary
+
+
 def mark_mirrored(finds, radius):
     from scipy.spatial import cKDTree
     by = {}
@@ -397,10 +457,13 @@ def run(args):
     rules["display_px_mm"] = px_disp
     ctx = {"display": args.display, "px_mm": px_disp, "desk_px_mm": DISPLAYS["desk"],
            "inspect_px_mm": DISPLAYS["inspect"]}
-    mesh = as_glb(args, Path(args.mesh).resolve(), out)
+    src_path = Path(args.mesh).resolve()
+    ctx["source_format"] = src_path.suffix.lower().lstrip(".")
+    mesh = as_glb(args, src_path, out)
     M = cm.Model(str(mesh), args.front_axis)
     L = cs.landmarks(M.V)
     log(f"loaded {mesh.name}: {M.nf} faces, {len(M.mat_names)} primitives, single material: {M.single_material}")
+    design = parse_design(args.design)
 
     # locked cameras: --prev reuses the previous run's shots, anchored to the mesh's world
     prev, to_cur, anchor = None, None, None
@@ -424,13 +487,14 @@ def run(args):
     blender = start_blender(args, mesh, shots_path, rdir)
 
     # ------------------------------------------------------------- render-free
-    checks, finds, extra = cm.run_static(M, ctx, rules, L, fast=args.fast)
+    closeup_shots = {k: v for k, v in shots.items() if v["kind"] == "closeup"}
+    checks, finds, extra = cm.run_static(M, ctx, rules, L, fast=args.fast, shots=closeup_shots or None)
     for f in finds:
         f.setdefault("view", None)
 
     # ----------------------------------------------------------- screen space
     t_scr = time.time()
-    caster = cs.Caster(M, np.flatnonzero(M.face_class != "card"))
+    caster = cs.Caster(M, np.flatnonzero(~np.isin(M.face_class, cm.NON_OPAQUE)))
     fp = cs.FeaturePoints()
     closeups = {k: v for k, v in shots.items() if v["kind"] == "closeup"}
     first = ("head_front", "head_q_left", "head_q_right")       # face features come from these
@@ -567,6 +631,8 @@ def run(args):
             d = float(np.linalg.norm(palette - np.asarray(f["lab"]), axis=1).min())
             f["colour_vs_ref_dE"] = round(d, 1)
             f["colour_in_ref"] = d <= rules["ref_de"]
+    # features the reference art shows (body hair, face markings): grouped, never gating
+    allf, design_summary = apply_design(allf, design)
 
     # persistence over +-20 degrees for screen findings (re-detected in small windows)
     persist_n = 0
@@ -619,6 +685,14 @@ def run(args):
         checks[c] = cm.entry("screen", len(fs_), "findings", rule, verd)
     checks["spurious_edges"]["face_features"] = "MediaPipe face landmarks" if feat_ok else \
         f"unavailable ({cs._landmarker.get('error', 'no face found')})"
+    dgroups = [f for f in allf if f.get("design")]
+    checks["design_features"] = cm.entry(
+        "screen", len(dgroups), "regions grouped",
+        "report only: spurious edges, foreign colour and streaks in the regions where the reference art shows a "
+        "declared design feature (--design: body hair, face markings) are grouped, one finding per feature and "
+        "region; holes, seams, blobs and every other check are untouched",
+        "REPORT" if dgroups else ("PASS" if design else "NOT_RUN"), declared=[n for n, _ in design] or None,
+        groups=design_summary or None)
 
     # ids, views for static findings, crops
     allf.sort(key=lambda f: (VERDICT_RANK[f["verdict"]], -f["severity"], f["check"], -(f.get("size_mm") or 0)))
@@ -632,7 +706,7 @@ def run(args):
             f["_px_mm"] = shots[f["view"]]["px_per_mm"]
     per_view = {}
     for f in allf:
-        if f["verdict"] in ("PASS",):
+        if f["verdict"] in ("PASS",) or f.get("design"):
             continue
         v = f.get("view") or "-"
         per_view.setdefault(v, []).append(f)
@@ -643,7 +717,7 @@ def run(args):
             listed.add(f["id"])
     for f in allf:
         f["listed_in_review"] = f["id"] in listed
-        if f["id"] in listed and f.get("view"):
+        if (f["id"] in listed or f.get("design")) and f.get("view"):
             s = shots[f["view"]]
             imgs = {"studio": on_black(studio.get(f["view"])), "flat": keep_imgs[f["view"]]["flat"],
                     "clay": keep_imgs[f["view"]]["clay"]}
@@ -726,6 +800,8 @@ def run(args):
            "display": {"name": args.display, "px_per_mm": px_disp, "desk_px_per_mm": DISPLAYS["desk"],
                        "render_px_per_mm": rules["render_px_mm"], "sweep_px_per_mm": rules["sweep_px_mm"]},
            "ref": str(Path(args.ref).resolve()) if args.ref else None,
+           "source_format": ctx["source_format"],
+           "design": {n: [" ".join(sorted(s)) for s in sets] for n, sets in design} or None,
            "verdict": verdict, "check_counts": counts, "checks": checks,
            "findings": allf, "finding_counts": {v: sum(f["verdict"] == v for f in allf) for v in VERDICT_RANK
                                                 if any(f["verdict"] == v for f in allf)},
@@ -817,6 +893,12 @@ when needed, the full shots in `renders/`.
   5. has its colours checked against the reference art (`colour_vs_ref_dE` when the
      run had `--ref`): a colour that is in the reference may be intended art, so
      judge its placement, not its existence.
+- **Design features.** Findings under `design_features` lie where the reference art
+  shows a declared feature (`--design`: body hair, face markings). They come grouped,
+  one per feature and region, and never gate: judge each group once, on whether the
+  feature reads as it does in the art (placement, density, colour). Raise a group only
+  if it looks wrong for that feature. Design never covers holes, cracks, seams, blobs or
+  a feature the reference does not show; those keep their own findings.
 - **Cap and merge.** At most 8 findings per view; findings within 5 mm of each other
   are one finding.
 - **Refute.** A second agent then tries to refute every finding that stands, from the
@@ -853,7 +935,9 @@ def write_review(out, res, shots):
     L.append("## Findings")
     L.append("")
     fs = [f for f in res["findings"] if f.get("listed_in_review")]
-    hidden = [f for f in res["findings"] if not f.get("listed_in_review") and f["verdict"] != "PASS"]
+    design = [f for f in res["findings"] if f.get("design")]
+    hidden = [f for f in res["findings"] if not f.get("listed_in_review") and f["verdict"] != "PASS"
+              and not f.get("design")]
     L.append(f"{len(fs)} findings listed (at most 8 per view, merged within 5 mm); {len(hidden)} more in "
              "`clean.json`.")
     L.append("")
@@ -881,6 +965,17 @@ def write_review(out, res, shots):
         if f.get("crop"):
             extra.append(f"crop `{f['crop']}`")
         L.append("  " + "; ".join(x for x in extra if x))
+    if design:
+        L.append("")
+        L.append("## Design features (from the reference art)")
+        L.append("")
+        L.append(f"Declared with `--design`; {sum(f['value'] for f in design)} texture findings grouped into "
+                 f"{len(design)} regions, report only. Judge each region once (see the rubric).")
+        L.append("")
+        for f in sorted(design, key=lambda f: (f["design"], f.get("region") or "")):
+            by = ", ".join(f"{n} {k.replace('_', ' ')}" for k, n in f.get("grouped", {}).items())
+            L.append(f"- **{f['id']}** {f['design']}: {f.get('region')} ({by}); view {f.get('view')}"
+                     + (f"; crop `{f['crop']}`" if f.get("crop") else ""))
     L.append("")
     L.append(RUBRIC)
     (out / "review.md").write_text("\n".join(L) + "\n", encoding="utf-8")
@@ -908,6 +1003,9 @@ def main():
     r.add_argument("--no-studio", action="store_true")
     r.add_argument("--blender")
     r.add_argument("--samples", type=int, default=16)
+    r.add_argument("--design", action="append", default=[], metavar="NAME=REGION[,REGION...]",
+                   help="a feature the reference art shows (body hair, face markings) and the regions it covers, "
+                        "e.g. 'body hair=torso front,arm,leg': texture findings there are grouped, never gate")
     s = sub.add_parser("selftest")
     s.add_argument("--out")
     a = ap.parse_args()

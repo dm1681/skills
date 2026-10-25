@@ -10,7 +10,9 @@ millimetre defects are resolved. Injected:
                  makes the crack
   cracks         the ring cut: two boundary loops 0.5 mm apart
   blob           a 2 mm Gaussian bump, sigma 2.5 mm (front left)
-  self_inters.   a closed 6 mm skin cube half sunk into the surface (side)
+  self_inters.   a closed 6 mm skin cube half sunk into the surface (side): visible from
+                 its close-up, so FAIL; and two interpenetrating 8 mm skin cubes deep
+                 inside the body, which no camera sees: REPORT, never FAIL
   uv_seams       the texture's left edge darkened 8 L* (ramping off inward), so the
                  UV seam at the back steps by delta-E 8
   thin_streaks   a 1 mm wide, 40 mm long line 20 L* darker (front centre); also a
@@ -304,6 +306,12 @@ def build(variant, material, out):
         F = np.r_[F, Fc + len(V)]
         V, UV = np.r_[V, Vc], np.r_[UV, UVc]
         exp["self_intersections"] = [q]
+        # hidden: two interpenetrating cubes on the axis, 45 mm inside the surface
+        for c, nrm in ((np.array([0.0, 0.0, 0.95]), [1.0, 0.3, 0.2]), (np.array([0.004, 0.002, 0.953]), [0.2, 1.0, 0.4])):
+            Vh, UVh, Fh = cube(c, nrm, 0.008, UV[i])
+            F = np.r_[F, Fh + len(V)]
+            V, UV = np.r_[V, Vh], np.r_[UV, UVh]
+        exp["self_intersections_hidden"] = [np.array([0.002, 0.001, 0.9515])]
         exp["backfaces"] = [exp["holes"][0]]
         # texture: seam step at the back, a streak, a directional bake
         u = (np.arange(TEX) + 0.5) / TEX
@@ -372,7 +380,8 @@ def score(finds, exp, det, verdicts=None):
 def screen_shots(exp):
     shots = {}
     for name, (phi, z) in (("hole", DEFECTS["hole"]), ("streak", DEFECTS["streak"]),
-                           ("seam", (180.0, DEFECTS["seam_z"])), ("blob", DEFECTS["blob"])):
+                           ("seam", (180.0, DEFECTS["seam_z"])), ("blob", DEFECTS["blob"]),
+                           ("pierce", DEFECTS["pierce"])):
         shots[f"st_{name}"] = cs.make_shot(f"st_{name}", on_surface(phi, z), phi, 0, 120, 6.0, region="selftest")
     return shots
 
@@ -383,10 +392,11 @@ def run_variant(variant, material, out, rules):
     M = cm.Model(str(path), "-Y")
     L = cs.landmarks(M.V)
     ctx = {"display": "inspect", "px_mm": 4.4, "desk_px_mm": 0.5, "inspect_px_mm": 4.4}
-    checks, finds, extra = cm.run_static(M, ctx, rules, L, fast=False)
+    shots = screen_shots(exp)
+    checks, finds, extra = cm.run_static(M, ctx, rules, L, fast=False, shots=shots)
     caster = cs.Caster(M, np.arange(M.nf))
     sfinds = []
-    for name, s in screen_shots(exp).items():
+    for name, s in shots.items():
         S = cs.shade(caster, s, ss=2)
         _, fs, _ = cs.detect(S, s, M, rules, None)
         sfinds += fs
@@ -424,6 +434,19 @@ def main(args):
                 row["fp_clean_at"] = [f["rig"] for f in fpcl[:3]]
             table.append(row)
             ok &= row["pass"]
+        # visibility: the sunk cube is seen from its close-up (FAIL), the buried pair by no camera (REPORT)
+        vis = [f for f in finds_d if f["check"] == "self_intersections" and f["verdict"] == "FAIL"]
+        hid = [f for f in finds_d if f["check"] == "self_intersections" and f["verdict"] == "REPORT"]
+        for label, want_list, got_list in (("self_intersections visible -> FAIL", exp["self_intersections"], vis),
+                                           ("self_intersections hidden -> REPORT", exp["self_intersections_hidden"],
+                                            hid)):
+            rec = sum(any(near(f, x, TOL["self_intersections"]) for f in got_list) for x in want_list)
+            wrong = [f for f in got_list if not any(near(f, x, TOL["self_intersections"]) for x in want_list)]
+            row = {"setup": setup, "detector": label, "injected": len(want_list), "recalled": rec,
+                   "false_pos_defect_mesh": len(wrong), "false_pos_clean_mesh": "", "pass": rec == len(want_list)
+                   and not wrong}
+            table.append(row)
+            ok &= row["pass"]
         for det, ch, want in (("baked_lighting", checks_d, "FAIL"), ("baked_lighting", checks_c, "PASS"),
                               ("jpeg_blocking", checks_b, "FAIL"), ("jpeg_blocking", checks_c, "PASS"),
                               ("uv_seams", checks_c, "PASS"), ("holes", checks_c, "PASS"),
@@ -441,7 +464,7 @@ def main(args):
         a = type("A", (), {})()
         a.mesh = str(out / "selftest_defects_Std.glb")
         a.out, a.front_axis, a.ref, a.prev, a.display = str(out / "run"), "-Y", None, None, "inspect"
-        a.fast, a.rules, a.no_studio, a.blender, a.samples = True, None, True, None, 16
+        a.fast, a.rules, a.no_studio, a.blender, a.samples, a.design = True, None, True, None, 16, []
         r = clean.run(a)
         smoke = {"verdict": r["verdict"], "fails": sorted(c for c, e in r["checks"].items() if e["verdict"] == "FAIL"),
                  "pass": r["verdict"] == "FAIL" and {"holes", "cracks", "baked_lighting"} <= set(

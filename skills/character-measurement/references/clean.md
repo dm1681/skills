@@ -12,17 +12,24 @@ handing a character to the user:
 ```
 uv run scripts/clean.py run MESH.glb --out DIR [--front-axis=+X] [--ref ART.png]
                         [--prev PREV_DIR] [--display inspect|desk] [--fast]
+                        [--design 'NAME=REGION[,REGION...]' ...]
 uv run scripts/clean.py selftest [--out DIR]
 ```
 
 A full run takes 2-3 minutes (`--fast`: under a minute; 5 shots, no sweep, no
-persistence renders). Blender renders the studio look in parallel with the
-render-free checks. Write the front axis with `=`. Tripo API exports face `+X`.
+persistence renders); a CC5 body at subdivision level 2 (285k vertices) took about
+4 minutes. Blender renders the studio look in parallel with the render-free checks.
+Write the front axis with `=`. Tripo API exports face `+X`.
 
 MESH may also be an FBX, OBJ or .blend: `model_to_glb.py` first writes it as a
 static GLB in its rest pose (armatures at rest, shape keys at zero) into DIR, and
-every check runs on that file. An FBX carries no glTF alpha mode, so `card_alpha`
-on a converted FBX reports Blender's import choice, not what the engine will do.
+every check runs on that file. Such a file stores no glTF alpha mode (Blender's
+importer picks one), so `card_alpha` is `REPORT` there with a note: set and check the
+card materials in the engine.
+
+`--design` declares a feature the reference art really shows and the regions it
+covers, for example `--design 'body hair=torso front,hips front,arm,leg front'` or
+`--design 'face markings=head front'`. See [Design features](#design-features).
 
 ## Outputs
 
@@ -101,14 +108,18 @@ surface point in all three:
 - **clay** (ray cast): grey Lambert from the stored vertex normals, back faces
   red (a hole or fold seen from this camera).
 
-Hair and lash cards (`card` class) are left out of flat and clay, so the skin under
-them is judged; they stay in studio.
+Hair and lash cards (`card` class) and eye overlays (`overlay` class) are left out of
+flat and clay, so the skin under them is judged; they stay in studio.
 
 ## Masks
 
-- **Material classes** come from material names: `skin` (`Std_Skin_*`), `eye`
-  (`Std_Eye_*`, `Std_Cornea_*`), `mouth` (teeth, tongue), `nail`, `card` (lash,
-  brow, hair, opacity, occlusion, tearline), else `surface`. Closed material: skin.
+- **Material classes** come from material names: `overlay` (occlusion, tearline: the
+  thin alpha-blended overlays of a CC eye system, the wet lid margin and the soft
+  corner shadow), `eye` (`Std_Eye_*`, `Std_Cornea_*`), `skin` (`Std_Skin_*`), `mouth`
+  (teeth, tongue), `nail`, `card` (lash, brow, hair, opacity), else `surface`. Closed
+  material: skin. Overlays are never part of the closed surface, are transparent to
+  every look but studio and to every line-of-sight test, and are alpha-blended by
+  design (no `card_alpha` rule).
 - **Single-material meshes** (raw Tripo): the whole mesh is the closed material,
   and skin is colour: within delta-E 20 of the face-centre skin colour (L* weighted
   0.5, so shading and baked occlusion move it less than hue), closed over 2 mm so
@@ -129,11 +140,11 @@ user decision and is recorded.
 
 | Check | Rule | Basis |
 |---|---|---|
-| `holes` | 0 open boundary loops and 0 non-manifold edges on the closed material. A loop with a surface facing out within half its diameter behind it is `NEEDS_REVIEW` (an opening sealed by design, such as a tear-duct shell) | topology; a hole shows the inside |
+| `holes` | 0 open boundary loops and 0 non-manifold edges on the closed material. `NEEDS_REVIEW` instead: a loop with a surface facing out within half its diameter behind it (an opening sealed by design); a loop no outside viewpoint sees into, i.e. 0 of 7000 rays (1000 directions over the whole sphere, at its centre and six points 40% of the way to its rim) reach it without first meeting an opaque surface (an opening hidden by design, such as CC5's tear ducts tucked behind the eyeball) | topology; a hole shows the inside, and one no viewpoint reaches shows nothing at rest (the reviewer checks animated expressions) |
 | `cracks` | 0 boundary vertex pairs from different loops of the closed material closer than 2 mm | a weld that opened (material border, island split) |
 | `faceting` | <= 5% of closed-surface edge length with a sagitta over 1 px. An edge of length L turning by angle t deviates from its arc by L*t/8 | a polygonal silhouette is visible past 1 px; 5% is the default tolerance |
 | `normals` | <= 1% of stored normals on smooth surface (all edges at the vertex under 20 deg) deviate > 10 deg from the area-weighted geometric normal; none flipped (> 90 deg) | stale normals shade the old shape |
-| `self_intersections` | 0 closed-surface edges piercing a non-adjacent triangle of the same surface (skin x skin, or the whole single material). Every welded edge is cast as a segment both ways; a hit counts only if it crosses the face at an angle and lands on it | interpenetration (fused fingers, lips through lips) |
+| `self_intersections` | 0 closed-surface edges piercing a non-adjacent triangle of the same surface (skin x skin, or the whole single material), in clusters (5 mm) that a locked close-up sees: the first opaque surface along the camera ray to an intersection point lies within 0.5 mm of it. Clusters no close-up sees (inside a crease, between touching toes, lips meeting inside the closed mouth) are `REPORT`. Every welded edge is cast as a segment both ways; a hit counts only if it crosses the face at an angle and lands on it | interpenetration a viewer can see (fused fingers, lips through lips); an intersection point lies on both surfaces, so a visible one is where the camera ray stops |
 | `slivers` | report only: faces with a minimum angle under 2 deg | they shade badly only where normals disagree |
 | `folds` | `NEEDS_REVIEW`: edges whose faces turn more than 150 deg | crumples; deep creases are legitimate |
 | `backfaces` (screen) | no back face of the closed surface visible from outside in any shot; the finding sits where the line of sight enters | a hole, a fold or flipped faces, as the viewer sees it |
@@ -169,6 +180,21 @@ Close-up shots judge what they see. The coarse sweep (8 azimuths of the whole bo
 at 2 px/mm) only reports large findings (3x the length, 4x the area) on surface no
 close-up sees.
 
+### Design features
+
+Features the reference art really shows, such as painted body hair or face
+markings, trip the texture detectors by construction. Declare each one with
+`--design 'NAME=REGION[,REGION...]'`; a region is a few words that must all appear in
+a finding's region name (`torso front` matches `torso, left front`; `arm` matches
+`left arm`; region names come from the rig: head, neck, torso, hips, arm, hand, leg,
+foot, with left/right/centre and front/back). Spurious edges, foreign colour and
+streaks there, dense fields included, become one `REPORT` finding per feature and
+region under the `design_features` check, listed in their own section of `review.md`
+and never gating. Holes, cracks, seams, blobs, folds, self-intersections and every
+other check are untouched, as are texture findings outside the declared regions.
+Declare only what the art shows; a bearded test character used `body hair=torso front,hips front,arm,leg
+front`, which grouped 729 findings into 7 regions.
+
 ### Materials
 
 | Check | Rule | Basis |
@@ -177,7 +203,7 @@ close-up sees.
 | `skin_roughness` | skin roughness median within 0.3-0.8 | PBR range for skin |
 | `albedo_range` | <= 5% of skin texels with max channel outside 30-240 sRGB | PBR albedo range |
 | `cornea` | corneas transparent, or roughness <= 0.2 | an opaque rough cornea has no catchlight: a painted-on eye |
-| `card_alpha` | hair and lash cards use alphaMode MASK or dithering, not BLEND | BLEND sorts per object and flickers in-engine |
+| `card_alpha` | hair and lash cards use alphaMode MASK or dithering, not BLEND; `REPORT` with a note when the model came from FBX, OBJ or .blend, which store no glTF alpha mode (Blender's importer makes CC5's lashes BLEND) | BLEND sorts per object and flickers in-engine; an importer default says nothing about the engine's material |
 | `gloss` (studio) | <= 1% of visible skin clips (sRGB >= 250) at grey-card exposure in the head and hand shots | clipping at correct exposure is a glossy material |
 
 ## Persistence and `--prev`
@@ -215,6 +241,11 @@ clean.py) still matches in rig frames: re-run it first.
   4. is visible at the stated display scale, not only in a 6 px/mm crop;
   5. has its colours checked against the reference art (`--ref`): a colour that is
      in the reference may be intended, so judge its placement.
+- **Design features**: findings under `design_features` lie where the art shows a
+  declared feature. Judge each group once, on whether the feature reads as in the art
+  (placement, density, colour); raise it only if it looks wrong for that feature.
+  Design never covers holes, cracks, seams, blobs or a feature the reference does not
+  show.
 - **Cap and merge**: at most 8 findings per view; within 5 mm is one finding.
 - **Refute**: a second agent tries to refute every finding that stands, from the
   same evidence. Keep only what survives, with the refutation attempt recorded.
@@ -223,12 +254,14 @@ clean.py) still matches in rig frames: re-run it first.
 
 `clean.py selftest` builds a capsule normalised to the rig (radius 50 mm, ~1 mm
 edges and ~5-6 texels/mm in a 300 mm band) with a tileable skin texture, injects
-holes, a ring cut (crack), a blob, a half-sunk cube (piercing), a delta-E 8 UV seam
-step, a 1 mm dark streak, a 10 L* directional bake and (separately) quality-8 JPEG
-blocking, and scores recall and false positives per detector on the defects mesh
-and a clean twin, for a named skin material and a single unnamed material, then runs
-the whole pipeline once without Blender. It passes only with full recall and no
-false positives. Run it after changing any detector.
+holes, a ring cut (crack), a blob, a half-sunk cube (piercing, seen by its close-up:
+must be `FAIL`), two interpenetrating cubes 45 mm inside the body (seen by no camera:
+must be `REPORT`), a delta-E 8 UV seam step, a 1 mm dark streak, a 10 L* directional
+bake and (separately) quality-8 JPEG blocking, and scores recall and false positives
+per detector on the defects mesh and a clean twin, for a named skin material and a
+single unnamed material, then runs the whole pipeline once without Blender. It
+passes only with full recall and no false positives. Run it after changing any
+detector.
 
 ## Known limits
 
@@ -239,6 +272,14 @@ false positives. Run it after changing any detector.
   findings.
 - Self-intersections between coplanar overlapping faces are not found (no edge
   crosses a face).
-- The studio look shows hair cards and alpha; flat and clay do not.
+- Visibility cannot tell surfaces pressed into each other from one poking through:
+  both leave the intersection curve visible as a crease. Close-ups looking into a
+  crease (glutes and inner thighs from `hips_back` and `hips_front`, toes from the
+  foot shots, the closed lips from the head shots) see it, so those clusters `FAIL`.
+  A CC5 base already has them in its bind pose (Neutral_M: 624 piercing edges at the
+  lips, inner eye corners and toes before any morph).
+- The studio look shows hair cards and alpha; flat and clay do not. CC5's eye
+  overlays render with Blender's alpha, not CC5's eye shaders: expect faint light arcs
+  above the eyes in the studio crops.
 - Faceting is judged on the mesh as exported: a CC base meant to be subdivided in
   the engine fails at level 0; run clean.py on the subdivided mesh.
