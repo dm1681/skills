@@ -39,6 +39,8 @@ deliverable:
                                   # for the base's skeleton (the project's defaults name them)
   base: as-drawn                  # as-drawn | naked (a clothing layer comes later)
   formats: [fbx, glb]
+  subdivision: 2                  # face-rig export level: 2 stays smooth in close-ups,
+                                  # 1 is lighter but shows corners at inspect scale
   skeleton: unity                 # the engine convention: unity | mixamo | unreal | vrm
   poly_budget: none               # none keeps full detail; a number means decimate
 acceptance:
