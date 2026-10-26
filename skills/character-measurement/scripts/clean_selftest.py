@@ -23,6 +23,15 @@ millimetre defects are resolved. Injected:
 
 Both material set-ups run: a named CC5-style skin material and a single unnamed
 material (raw Tripo style, colour-based skin mask).
+
+Base-relative self-intersections (--base): a base capsule with a built-in contact (a 6 mm
+skin cube half sunk into the front: what the closed lips or touching toes are to a CC5
+morph) and a second cube floating 2 mm off the skin, and a "morph" with the same topology
+that slides the first cube 1.5 mm along the skin (its contact moves by one or two edge
+rings) and pushes the second one half into the body. Expected: the kept contact is base
+design (REPORT), the new poke-through FAILs; without the base both FAIL; with 0 rings part
+of the moved contact is new (the ring neighbourhood is exercised); against a base with
+other vertex counts the mismatch is recorded and both FAIL (no silent pass).
 """
 import io
 import json
@@ -386,6 +395,92 @@ def screen_shots(exp):
     return shots
 
 
+# --------------------------------------------------------------- base-relative case
+
+BASE_CASE = {"kept": (-30.0, 0.80), "new": (30.0, 0.95)}       # (azimuth deg, z): in hips_front's frame
+
+
+def build_base_case(material, out):
+    """Base, morph and a base with other vertex counts (one more cube), same capsule.
+    Returns ({"base", "morph", "mismatch": glb path}, {"kept", "new": contact point})."""
+    V0, UV0, F0 = capsule()
+    uv = UV0[nearest_row(V0, on_surface(*BASE_CASE["kept"]))]
+    pts, nrm = {}, {}
+    for key, (phi, z) in BASE_CASE.items():
+        pts[key] = on_surface(phi, z)
+        nrm[key] = np.array([math.sin(math.radians(phi)), -math.cos(math.radians(phi)), 0.0])
+
+    def assemble(kept_shift, new_offset, extra=False):
+        V, UV, F = V0, UV0, F0
+        cubes = [(pts["kept"] + np.array([0.0, 0.0, kept_shift]), nrm["kept"]),
+                 (pts["new"] + nrm["new"] * new_offset, nrm["new"])]
+        if extra:                                         # far off the skin: changes only the counts
+            cubes.append((on_surface(0.0, 1.5) + np.array([0.0, -0.03, 0.0]), np.array([0.0, -1.0, 0.0])))
+        for c, n in cubes:
+            Vc, UVc, Fc = cube(c, n, 0.006, uv)
+            F = np.r_[F, Fc + len(V)]
+            V, UV = np.r_[V, Vc], np.r_[UV, UVc]
+        return V, UV, F
+    data, mime = encode(lab_to_srgb8(base_texture()), "png")
+    paths = {}
+    for name, (shift, off, extra) in {"base": (0.0, 0.005, False), "morph": (0.0015, 0.0, False),
+                                      "mismatch": (0.0, 0.005, True)}.items():
+        V, UV, F = assemble(shift, off, extra)
+        paths[name] = Path(out) / f"selftest_basecase_{name}_{material.split('_')[0]}.glb"
+        write_glb(paths[name], V, vnormals(V, F), UV, F, data, mime, material)
+    return paths, pts
+
+
+def run_base_case(material, out, rules):
+    """Table rows for the base-relative rule on one material set-up."""
+    setup = "named skin" if material.startswith("Std") else "single material"
+    paths, pts = build_base_case(material, out)
+    # from 35 deg above: straight down the normal a cube's outer face hides its own contact curve
+    shots = {f"bc_{k}": cs.make_shot(f"bc_{k}", pts[k], BASE_CASE[k][0], 35, 120, 6.0, region="selftest")
+             for k in BASE_CASE}
+    M = cm.Model(str(paths["morph"]), "-Y")
+    E = cm.Edges(M)
+    ctx = {"display": "inspect", "px_mm": 4.4, "desk_px_mm": 0.5, "inspect_px_mm": 4.4}
+    tol = TOL["self_intersections"]
+
+    def judge(base, rings):
+        rel = cm.base_relative(M, E, cm.Model(str(paths[base]), "-Y"), rings) if base else None
+        return cm.check_self_intersections(M, E, ctx, shots=shots, rules=rules, base=rel)
+
+    def at(fs, key, pred):
+        return [f for f in fs if near(f, pts[key], tol) and pred(f)]
+    fail = lambda f: f["verdict"] == "FAIL"                     # noqa: E731
+    based = lambda f: bool(f.get("base_design"))                # noqa: E731
+    rows = []
+
+    def row(label, ok, got, expected):
+        rows.append({"setup": setup, "detector": f"self_intersections --base: {label}", "mesh": "base case",
+                     "expected": expected, "got": got, "pass": bool(ok)})
+    e, fs = judge("base", rules["base_rings"])
+    stray = [f for f in fs if not near(f, pts["kept"], tol) and not near(f, pts["new"], tol)]
+    k_b, k_f = at(fs, "kept", based), at(fs, "kept", fail)
+    row(f"kept contact -> base design ({rules['base_rings']} rings)", k_b and not k_f and not stray,
+        f"{len(k_b)} base design, {len(k_f)} FAIL", "base design REPORT, no FAIL")
+    n_f, n_b = at(fs, "new", fail), at(fs, "new", based)
+    row("new poke-through -> FAIL", n_f and not n_b and e["verdict"] == "FAIL",
+        f"{len(n_f)} FAIL, {len(n_b)} base design; check {e['verdict']}", "FAIL")
+    e0, fs0 = judge(None, 0)
+    row("without the base both FAIL", at(fs0, "kept", fail) and at(fs0, "new", fail),
+        f"kept {len(at(fs0, 'kept', fail))} FAIL, new {len(at(fs0, 'new', fail))} FAIL", "both FAIL")
+    e1, fs1 = judge("base", 0)
+    row("0 rings: part of the moved contact is new",
+        at(fs1, "kept", lambda f: not based(f)) and at(fs1, "kept", based),
+        f"{e1.get('new_edges')} new edges, {e1.get('base_design_edges')} base design", "both kinds near the kept contact")
+    e2, fs2 = judge("mismatch", rules["base_rings"])
+    info = e2.get("base") or {}
+    row("other vertex counts -> recorded, rule without base",
+        info.get("unmatched_meshes") and e2.get("note") and at(fs2, "kept", fail) and at(fs2, "new", fail)
+        and not any(based(f) for f in fs2),
+        f"unmatched {info.get('unmatched_meshes')}, kept {len(at(fs2, 'kept', fail))} FAIL, "
+        f"new {len(at(fs2, 'new', fail))} FAIL", "mismatch noted, both FAIL")
+    return rows, paths, pts
+
+
 def run_variant(variant, material, out, rules):
     import clean
     path, exp = build(variant, material, out)
@@ -458,14 +553,21 @@ def main(args):
                    "value": ch[det].get("value"), "pass": got == want}
             table.append(row)
             ok &= row["pass"]
+        # base-relative self-intersections (--base)
+        rows, bpaths, bpts = run_base_case(material, out, rules)
+        table += rows
+        ok &= all(t["pass"] for t in rows)
     # the whole pipeline once, without Blender
     smoke = None
-    try:
+
+    def args_for(mesh, run_dir, base=None):
         a = type("A", (), {})()
-        a.mesh = str(out / "selftest_defects_Std.glb")
-        a.out, a.front_axis, a.ref, a.prev, a.display = str(out / "run"), "-Y", None, None, "inspect"
+        a.mesh, a.base = str(mesh), (str(base) if base else None)
+        a.out, a.front_axis, a.ref, a.prev, a.display = str(run_dir), "-Y", None, None, "inspect"
         a.fast, a.rules, a.no_studio, a.blender, a.samples, a.design = True, None, True, None, 16, []
-        r = clean.run(a)
+        return a
+    try:
+        r = clean.run(args_for(out / "selftest_defects_Std.glb", out / "run"))
         smoke = {"verdict": r["verdict"], "fails": sorted(c for c, e in r["checks"].items() if e["verdict"] == "FAIL"),
                  "pass": r["verdict"] == "FAIL" and {"holes", "cracks", "baked_lighting"} <= set(
                      c for c, e in r["checks"].items() if e["verdict"] == "FAIL")}
@@ -473,8 +575,28 @@ def main(args):
     except Exception as e:  # noqa: BLE001 -- recorded as a failed self-test
         smoke = {"error": repr(e), "pass": False}
         ok = False
+    # and once with --base on the base case: the kept contact is base design, the new one FAILs
+    smoke_base = None
+    try:
+        r = clean.run(args_for(out / "selftest_basecase_morph_Std.glb", out / "run_base",
+                               base=out / "selftest_basecase_base_Std.glb"))
+        si = r["checks"]["self_intersections"]
+        fs = [f for f in r["findings"] if f["check"] == "self_intersections"]
+        kept = [f for f in fs if near(f, on_surface(*BASE_CASE["kept"]), TOL["self_intersections"])]
+        new = [f for f in fs if near(f, on_surface(*BASE_CASE["new"]), TOL["self_intersections"])]
+        smoke_base = {"verdict": si["verdict"], "base_design_edges": si.get("base_design_edges"),
+                      "new_edges": si.get("new_edges"), "matched": (si.get("base") or {}).get("meshes"),
+                      "kept": sorted({f["detector"] for f in kept}), "new": sorted({f["detector"] for f in new}),
+                      "review_section": "## Base design" in (out / "run_base" / "review.md").read_text(encoding="utf-8")}
+        smoke_base["pass"] = (si["verdict"] == "FAIL" and smoke_base["kept"] == ["piercing_base_design"]
+                              and "piercing" in smoke_base["new"] and "piercing_base_design" not in smoke_base["new"]
+                              and smoke_base["review_section"] and not (si.get("base") or {}).get("fallback"))
+        ok &= smoke_base["pass"]
+    except Exception as e:  # noqa: BLE001 -- recorded as a failed self-test
+        smoke_base = {"error": repr(e), "pass": False}
+        ok = False
     report = {"pass": bool(ok), "seconds": round(time.time() - t0, 1), "out": str(out), "table": table,
-              "pipeline_smoke_run": smoke}
+              "pipeline_smoke_run": smoke, "pipeline_smoke_run_base": smoke_base}
     (out / "selftest.json").write_text(json.dumps(report, indent=1, default=clean.jdefault))
     lines = ["| setup | detector | mesh | injected | recalled | FP defect mesh | FP clean mesh | expected | got | pass |",
              "|---|---|---|---|---|---|---|---|---|---|"]
@@ -486,5 +608,5 @@ def main(args):
     print("\n".join(lines), file=sys.stderr)
     print(json.dumps({"pass": report["pass"], "seconds": report["seconds"], "out": str(out / "selftest.json"),
                       "failed": [f"{t['setup']}/{t['detector']}" for t in table if not t["pass"]],
-                      "smoke": smoke}, default=clean.jdefault))
+                      "smoke": smoke, "smoke_base": smoke_base}, default=clean.jdefault))
     return report["pass"]

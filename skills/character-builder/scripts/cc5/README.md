@@ -104,7 +104,28 @@ JSON with `status`, the log tail and the step's `RESULT`. Use absolute paths eve
    with hair fails for the wrong reason: the full-body shot is framed on the silhouette's
    top row, so a bald head scales the whole body up (silhouette IoU 0.76 naked, 0.88
    dressed, same model). Run `clean.py` on the FBX itself (it converts it to a rest-pose
-   GLB), with `--design` for what the art shows (body hair, face markings).
+   GLB), with `--design` for what the art shows (body hair, face markings) and `--base`
+   with the untouched base exported the same way (below), so the skin contacts CC5's base
+   already has are base design and only the ones the build adds can FAIL.
+
+   **The untouched base for `--base`.** Export it once per base and subdivision level and
+   keep it in the run folder (`RUN/cc5/base_<base>_sd<N>/`); later clean runs reuse it.
+   Use the base template the route started from (`Neutral_M.ccAvatar` under
+   `C:/Users/Public/Documents/Reallusion/Reallusion Templates/Actor/Character/Base/`), not
+   FITTED.ccAvatar, whose body sliders already carry the build. Use step 5's export step
+   and arguments, with only `avatar` and `out` changed. Create no slider and save nothing:
+   ```
+   cc5run.py --dir WORK step export_fbx_unity --args '{"avatar": ".../Neutral_M.ccAvatar",
+       "out": "RUN/cc5/base_neutral_m_sd2/neutral_m_sd2.fbx", "subdivision": 2}'
+   clean.py run OUT.fbx --out DIR --base RUN/cc5/base_neutral_m_sd2/neutral_m_sd2.fbx ...
+   ```
+   The export keeps Neutral_M's `Boxers`. clean.py ignores them, because they have no
+   skin. It matches CC_Base_Body and the other meshes by vertex index. Done when
+   `checks.self_intersections.base.meshes.CC_Base_Body.matched` is true. If the vertex
+   counts differ (another subdivision level, eye overlays dropped in only one export,
+   another base), clean.py records why and judges the self-intersections as it does
+   without `--base`. On 2026-10-26 a cold start took 61 s, and the export took 77 s
+   (LoadFile 25 s, ExportFbxFile 46.5 s).
    A bodybuilder test character (Neutral_M): the wrap's own composite scored silhouette IoU 0.933
    and tier-1 DreamSim 0.129; the round trip went from 0.887 / 0.127 (legacy keys, one
    correction, level 1) to 0.914 / 0.129 (skin-rotation pose, no correction, similarity
@@ -221,11 +242,16 @@ JSON with `status`, the log tail and the step's `RESULT`. Use absolute paths eve
   FBX import shows opaque white lids (`preview.py` and `fbx_check.py` hide them from their
   renders), the glTF studio look faint light arcs. CC5 refits them to the morphed eyes
   itself: they do not take the target's positions.
-- **Self-intersections in the base.** CC5's own Neutral_M has 624 piercing skin edges in its
-  bind pose before any morph (the closed lips, the inner eye corners, touching toes); the
-  wrap adds a few dozen, and a bodybuilder's thighs and glutes press into each other in the
-  legs-together bind pose. clean.py sees most of these creases from its close-ups and fails
-  them: a decision for the user, not a wrap defect.
+- **Self-intersections in the base.** The user decided (2026-10-26) that skin contacts
+  the untouched base already has are design, so run clean.py with `--base` (step 6). What
+  the base has depends on the level. Neutral_M's level-0 bind OBJ had 624 piercing skin
+  edges (the closed lips, the inner eye corners, touching toes). Its level-2 Unity FBX
+  has 508, all at the inner eye corners and the mouth corners. On the bodybuilder Zevs
+  (level 2), `--base` turned those four contacts into base design (563 edges). These
+  stayed new and visible, so FAIL: the full lip line (390 edges, the wrap presses the lips
+  together along their length), the toes (8 clusters, 627 edges), and the glutes and inner
+  thighs (12 clusters, 234 edges) of the legs-together bind pose. Whether to fix those or
+  accept them is the user's decision.
 
 ## Measured
 

@@ -12,7 +12,7 @@ handing a character to the user:
 ```
 uv run scripts/clean.py run MESH.glb --out DIR [--front-axis=+X] [--ref ART.png]
                         [--prev PREV_DIR] [--display inspect|desk] [--fast]
-                        [--design 'NAME=REGION[,REGION...]' ...]
+                        [--design 'NAME=REGION[,REGION...]' ...] [--base BASE]
 uv run scripts/clean.py selftest [--out DIR]
 ```
 
@@ -31,6 +31,11 @@ card materials in the engine.
 covers, for example `--design 'body hair=torso front,hips front,arm,leg front'` or
 `--design 'face markings=head front'`. See [Design features](#design-features).
 
+`--base` names the untouched base a CC5 character was morphed from, exported the same
+way as MESH (same subdivision level, same export step, bind pose). Skin pressed into skin
+that the base already has is then base design (`REPORT`); only the self-intersections the
+build adds can `FAIL`. See [Base design](#base-design---base).
+
 ## Outputs
 
 ```
@@ -45,6 +50,7 @@ DIR/overlays/<shot>_detectors.png  flat look at half resolution: cyan spurious e
                       face features
 DIR/renders/          <shot>_studio|flat|clay.png, shots.json (the locked cameras),
                       studio.json (exposure, Blender), blender_studio.log
+DIR/base_<stem>_rest.glb  with --base and a non-GLB base: the base as checked
 ```
 
 stdout carries one JSON summary: verdict, failing and review checks, finding counts,
@@ -75,7 +81,9 @@ sees it best) and `views` (all shots that found it), `px` and `crop`,
 detector within 8 mm of the mirrored position; `null` on the midline),
 `in_face_feature` (share inside eyes, brows or lips), `colour_vs_ref_dE` (with
 `--ref`: distance from the nearest reference colour), `dense` (a cluster of short
-findings, see below), `prev` (with `--prev`).
+findings, see below), `prev` (with `--prev`), `base_design` (with `--base`: a contact
+the base already has). Self-intersection findings give `value` in unique piercing
+edges and `points` in piercing points (each edge is cast both ways).
 
 ## Display scales
 
@@ -144,11 +152,61 @@ user decision and is recorded.
 | `cracks` | 0 boundary vertex pairs from different loops of the closed material closer than 2 mm | a weld that opened (material border, island split) |
 | `faceting` | <= 5% of closed-surface edge length with a sagitta over 1 px. An edge of length L turning by angle t deviates from its arc by L*t/8 | a polygonal silhouette is visible past 1 px; 5% is the default tolerance |
 | `normals` | <= 1% of stored normals on smooth surface (all edges at the vertex under 20 deg) deviate > 10 deg from the area-weighted geometric normal; none flipped (> 90 deg) | stale normals shade the old shape |
-| `self_intersections` | 0 closed-surface edges piercing a non-adjacent triangle of the same surface (skin x skin, or the whole single material), in clusters (5 mm) that a locked close-up sees: the first opaque surface along the camera ray to an intersection point lies within 0.5 mm of it. Clusters no close-up sees (inside a crease, between touching toes, lips meeting inside the closed mouth) are `REPORT`. Every welded edge is cast as a segment both ways; a hit counts only if it crosses the face at an angle and lands on it | interpenetration a viewer can see (fused fingers, lips through lips); an intersection point lies on both surfaces, so a visible one is where the camera ray stops |
+| `self_intersections` | 0 closed-surface edges piercing a non-adjacent triangle of the same surface (skin x skin, or the whole single material), in clusters (5 mm) that a locked close-up sees: the first opaque surface along the camera ray to an intersection point lies within 0.5 mm of it. Clusters no close-up sees (inside a crease, between touching toes, lips meeting inside the closed mouth) are `REPORT`. With `--base`, a piercing whose edge ends and pierced-face corners all lie within 4 edge rings of vertices that pierce in the untouched base is base design (`REPORT`, its own `piercing_base_design` findings); the rest is judged as above. Every welded edge is cast as a segment both ways; a hit counts only if it crosses the face at an angle and lands on it | interpenetration a viewer can see (fused fingers, lips through lips); an intersection point lies on both surfaces, so a visible one is where the camera ray stops. Contact the base already has in its bind pose is the base's design (user decision, 2026-10-26); what the build adds is not |
 | `slivers` | report only: faces with a minimum angle under 2 deg | they shade badly only where normals disagree |
 | `folds` | `NEEDS_REVIEW`: edges whose faces turn more than 150 deg | crumples; deep creases are legitimate |
 | `backfaces` (screen) | no back face of the closed surface visible from outside in any shot; the finding sits where the line of sight enters | a hole, a fold or flipped faces, as the viewer sees it |
 | `camera_alignment` | studio silhouette IoU >= 0.97 with the ray-cast silhouette in every shot, same rig box | setup |
+
+### Base design (`--base`)
+
+A CC5 character is a morph of a base whose bind pose already presses skin into skin.
+Neutral_M at subdivision level 2 does so at the inner eye corners and the mouth
+corners. The user decided (2026-10-26) that those contacts are design. The check
+therefore fails only the intersections the build adds. Every other check, and the
+visibility rule for new intersections, stays as it is.
+
+- **The base.** BASE is the untouched base template the character was morphed from
+  (for example `Neutral_M.ccAvatar` from CC5's templates). Do not use a fitted base
+  (`fit_body`'s output), because its body sliders already carry the build. Export it
+  the same way as MESH: the same export step, the same subdivision level and options,
+  bind pose. Export it once per base and subdivision level and keep it in the run
+  folder. The CC5 tools' README (`character-builder/scripts/cc5/README.md`) has the
+  command. FBX, OBJ and .blend bases are converted like MESH (`DIR/base_<stem>_rest.glb`).
+- **Matching.** A morph keeps the topology, so rows correspond by index within each
+  mesh of the same name (CC_Base_Body, ...). A mesh is matched only when each of its
+  primitives has the same material, row count and face count, and at least 99.9% of
+  rows carry the base's UV. A morph does not move UVs, so a reordering or an offset
+  shows up in this test. Triangle agreement is recorded too. Blender splits a few
+  concave quads on the other diagonal, which leaves the rows as they are. Meshes
+  without closed surface are skipped (Neutral_M's `Boxers`).
+- **The rule.** Base contact vertices are the welded vertices of every piercing in the
+  base: the edge's two ends and the pierced face's three corners. They are mapped into
+  MESH and grown by `base_rings` (4) edge rings over its closed surface. A piercing of
+  MESH is base design when all five of its vertices lie in that neighbourhood. Both
+  sides of the contact must match, so a new poke-through next to an old contact stays new.
+  Base-design points and new points are clustered (5 mm) separately. A contact that
+  grows past the neighbourhood therefore keeps its new part as a new cluster.
+- **Why 4 rings.** A CC5 morph moves the level-0 cage. Each subdivision level halves
+  the edges, so at level 2 (the face-rig default) one cage edge is 4 edge rings. A
+  contact that moves by less than one cage edge is the same contact. The ring count
+  follows the mesh, not a millimetre value. On a bodybuilder's level-2 skin the median
+  edge was 1.2 mm on the head, 2.4 mm on the arms, 4.5 mm on the legs and 5.6 mm on the
+  torso. Around Neutral_M's contacts (all on the face) the 4-ring neighbourhood reached
+  0.5 mm p50, 2.3 mm p95 and 9.4 mm at most from the nearest base contact vertex. Use
+  `--rules` with `{"base_rings": 2}` at level 1 and 1 at level 0. A rule override is a
+  user decision and is recorded.
+- **No silent pass.** When a mesh has no counterpart in BASE, has different vertex or
+  face counts, or its rows do not correspond, clean.json records the reason
+  (`checks.self_intersections.base.meshes`, `unmatched_meshes`, `fallback`, and the
+  check's `note`). Piercings on that mesh are judged by the rule without a base:
+  visible `FAIL`, hidden `REPORT`.
+- **Outputs.** `checks.self_intersections` adds `base_design_edges`, `new_edges`,
+  `base_design_clusters` and `unmatched_points`, plus `base`: the base's own piercing
+  count, its contact vertices and the per-mesh match. Base-design findings
+  (`piercing_base_design`, `base_design: true`, severity 0) get crops and their own
+  section in `review.md`. They are not part of the per-view cap. With `--prev`, an
+  earlier `FAIL` that is now base design is listed as `reclassified`, not as `removed`.
 
 ### Soft geometry
 
@@ -263,6 +321,24 @@ single unnamed material, then runs the whole pipeline once without Blender. It
 passes only with full recall and no false positives. Run it after changing any
 detector.
 
+The base-relative case (`--base`) builds three files with one capsule. The base has a
+built-in contact: a 6 mm skin cube half sunk into the front of the body, plus a second
+cube 2 mm off the skin. The morph has the same topology. It slides the first cube 1.5 mm
+along the skin, which moves its contact by one or two edge rings. It pushes the second
+cube halfway into the body. The third file is the base with one more cube, so its
+vertex counts differ. The close-ups look from 35 degrees above, because a view
+straight down a cube's normal hides its contact behind the cube's outer face. The
+case must give these results:
+- The kept contact is `piercing_base_design` (`REPORT`).
+- The new poke-through is `FAIL`.
+- Without the base, both are `FAIL`.
+- With 0 rings, part of the moved contact is new, which shows that the neighbourhood is
+  needed.
+- Against the third file, the mismatch is recorded and both are `FAIL`.
+
+A second pipeline run with `--base` must list the kept contact under `## Base design`
+in `review.md`.
+
 ## Known limits
 
 - The skin colour mask of single-material meshes misses skin far from the face
@@ -275,9 +351,14 @@ detector.
 - Visibility cannot tell surfaces pressed into each other from one poking through:
   both leave the intersection curve visible as a crease. Close-ups looking into a
   crease (glutes and inner thighs from `hips_back` and `hips_front`, toes from the
-  foot shots, the closed lips from the head shots) see it, so those clusters `FAIL`.
-  A CC5 base already has them in its bind pose (Neutral_M: 624 piercing edges at the
-  lips, inner eye corners and toes before any morph).
+  foot shots, the closed lips from the head shots) see it, so those clusters `FAIL`
+  unless the base has the same contact (`--base`). Which contacts the base has depends
+  on the subdivision level. Neutral_M's bind OBJ (level 0) had 624 piercing edges at
+  the lips, the inner eye corners and the toes. Its level-2 Unity FBX has 508, in 4
+  clusters: the inner eye corners and the mouth corners. The rest of the lip line, the
+  toes and the thighs do not cross at level 2. On a bodybuilder built from it, `--base`
+  made the eye and mouth corners base design (563 edges). The full lip line, the toes,
+  and the glutes and inner thighs stayed new (1524 edges, 21 visible clusters).
 - The studio look shows hair cards and alpha; flat and clay do not. CC5's eye
   overlays render with Blender's alpha, not CC5's eye shaders: expect faint light arcs
   above the eyes in the studio crops.

@@ -113,3 +113,7 @@ level instead of trying again:
   fixes show as removed findings and regressions as new ones. Hard `FAIL`s gate
   directly; `NEEDS_REVIEW` findings count only once a fresh reviewer confirms them
   and a second agent fails to refute them.
+- On the clean-base route, also pass `--base` with the untouched base exported
+  the same way (same subdivision level, bind pose; once per base per run).
+  Skin contact the base already has (lips, eye corners, toes, creases) is the
+  base's design and only reports; only intersections the build adds fail.

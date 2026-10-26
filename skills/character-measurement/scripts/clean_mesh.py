@@ -593,30 +593,23 @@ def intersection_visibility(M, P, shots, tol=0.0005, margin=0.06):
     return seen
 
 
-def check_self_intersections(M, E, ctx, shots=None, rules=None):
-    """Closed-surface triangles that pass through each other. Every intersecting,
-    non-coplanar triangle pair has an edge of one piercing the other, so every
-    welded edge is cast as a segment (both directions, Embree via Open3D); a hit on
-    a face that shares no vertex with the edge is a piercing.
-
-    With the locked close-up shots, each cluster is FAIL only when one of them sees a
-    point of its intersection curve (the first opaque surface along the camera ray is
-    the intersection itself): interpenetration a viewer can see. Clusters no close-up
-    sees (inside a crease, between touching toes, lips meeting inside the closed mouth)
-    are REPORT. Without shots every cluster is FAIL."""
-    t0 = time.time()
+def find_piercings(M, E):
+    """Closed-surface edges that pierce a non-adjacent closed-surface triangle. Every
+    intersecting, non-coplanar triangle pair has an edge of one piercing the other, so
+    every welded edge is cast as a segment (both directions, Embree via Open3D); a hit on
+    a face that shares no vertex with the edge is a piercing. Returns per piercing point:
+    P (rig), edge (index into the cast edges), a and b (the edge's welded vertices) and
+    face (the pierced face), plus n_cast (edges cast)."""
     closedf = M.closed_class_faces()
-    cls = "surface" if M.single_material else "skin x skin"
-    vis_rule = (", visible in a locked close-up (the first surface along a camera ray is the intersection "
-                "itself); hidden ones are REPORT") if shots else ""
-    rule = f"0 {cls} edges piercing a non-adjacent triangle of the same surface{vis_rule}"
+    none = {"P": np.zeros((0, 3)), "edge": np.zeros(0, np.int64), "a": np.zeros(0, np.int64),
+            "b": np.zeros(0, np.int64), "face": np.zeros(0, np.int64), "n_cast": 0}
     if not closedf.any():
-        return entry("hard_geometry", 0, "piercing edges", rule, "PASS"), []
+        return none
     ent = E.uniq[closedf[E.face[E.uniq]]]
     a, b = E.lo[ent], E.hi[ent]
     pa, pb = M.Vw[a], M.Vw[b]
     eps = 1e-4
-    pts, eids = [], []
+    pts, eids, faces = [], [], []
     for p0, p1 in ((pa, pb), (pb, pa)):
         dvec = (p1 - p0) * (1 - 2 * eps)
         org = p0 + eps * (p1 - p0)
@@ -636,65 +629,244 @@ def check_self_intersections(M, E, ctx, shots=None, rules=None):
         cross_ok = np.abs((gn[idx] * dn).sum(1)) > 1e-3
         same_pt = np.linalg.norm(p_face - p_ray, axis=1) < np.maximum(2e-6, 1e-3 * np.linalg.norm(dvec[idx], axis=1))
         keep = ~adj & cross_ok & same_pt
-        idx = idx[keep]
         pts.append(p_ray[keep])
-        eids.append(idx)
-    P = np.concatenate(pts)
-    E_id = np.concatenate(eids)
+        eids.append(idx[keep])
+        faces.append(hf[keep])
+    eid = np.concatenate(eids)
+    return {"P": np.concatenate(pts), "edge": eid, "a": a[eid], "b": b[eid], "face": np.concatenate(faces),
+            "n_cast": int(len(ent))}
+
+
+# ------------------------------------------------------------- base-relative contacts
+# A CC5 character is a morph of a base whose bind pose already has skin pressed into skin
+# (closed lips, inner eye corners, toes). Those contacts are the base's design. With the
+# untouched base exported the same way, a piercing whose vertices all lie near vertices
+# that pierce in the base is base design (REPORT); what the build adds is judged as before.
+
+def mesh_parts(M):
+    """Per glTF mesh (named after its node, as the source objects were: CC_Base_Body, ...):
+    its primitives in file order with their material, rows and faces."""
+    js = M.js
+    node_name = {}
+    for n in js.get("nodes", []):
+        if "mesh" in n and n["mesh"] not in node_name:
+            node_name[n["mesh"]] = n.get("name")
+    parts = {}
+    for k, pr in enumerate(M.g.prims):
+        mi = pr["mesh"]
+        name = node_name.get(mi) or js["meshes"][mi].get("name") or f"mesh{mi}"
+        parts.setdefault(name, []).append({"material": M.mat_names[k], "v0": pr["v0"], "nv": pr["nv"],
+                                           "f0": pr["f0"], "nf": pr["nf"]})
+    return parts
+
+
+def grow_rings(M, E, mask, rings):
+    """Grow a welded-vertex mask by `rings` edge rings over the closed surface."""
+    from scipy.sparse import coo_matrix
+    sel = M.closed_class_faces()[E.face]
+    lo, hi = E.lo[sel], E.hi[sel]
+    A = coo_matrix((np.ones(len(lo), np.float32), (lo, hi)), shape=(M.nw, M.nw)).tocsr()
+    A = A + A.T
+    m = mask.copy()
+    for _ in range(int(rings)):
+        m |= (A @ m.astype(np.float32)) > 0
+    return m
+
+
+def base_relative(M, E, Mb, rings, uv_tol=1e-6, uv_share_min=0.999):
+    """Where M (the deliverable) touches itself the way its untouched base Mb already does.
+
+    A CC5 morph keeps the topology, so rows correspond by index within each mesh of the same
+    name, once both were exported the same way (same subdivision level, same export step,
+    bind pose). A mesh corresponds only when every primitive has the same material, row and
+    face count and at least 99.9% of its rows carry the same UV (a morph leaves UVs alone; an
+    offset or reordering shows up here). Triangle agreement is recorded too: Blender splits a
+    few concave quads along the other diagonal, which leaves the rows as they are.
+
+    Base contact vertices are the welded vertices of every piercing in the base: the edge's
+    two ends and the pierced face's three corners. Mapped into M and grown by `rings` edge
+    rings over M's closed surface, they mark where a contact of the base may sit after the
+    morph. Returns {"near": bool per welded vertex of M, "comparable": bool per welded vertex
+    of M (its mesh corresponds), "info": what clean.json records}."""
+    t0 = time.time()
+    Eb = Edges(Mb)
+    pc = find_piercings(Mb, Eb)
+    cb = np.zeros(Mb.nw, bool)
+    if len(pc["P"]):
+        cb[pc["a"]] = True
+        cb[pc["b"]] = True
+        cb[Mb.Fw[pc["face"]].ravel()] = True
+    row_contact_b = cb[Mb.grp]
+    contact = np.zeros(M.nw, bool)
+    comparable = np.zeros(M.nw, bool)
+    parts, parts_b = mesh_parts(M), mesh_parts(Mb)
+    closed = M.closed_class_faces()
+    meshes, unmatched = {}, []
+    for name, pd in parts.items():
+        if not any(closed[p["f0"]:p["f0"] + p["nf"]].any() for p in pd):
+            continue                                  # no closed surface: never pierces
+        pb = parts_b.get(name)
+        rec = {"rows": int(sum(p["nv"] for p in pd)),
+               "base_rows": None if pb is None else int(sum(p["nv"] for p in pb))}
+        if pb is None:
+            rec.update(matched=False, reason="the base has no mesh of this name")
+        elif [(p["material"], p["nv"], p["nf"]) for p in pd] != [(p["material"], p["nv"], p["nf"]) for p in pb]:
+            rec.update(matched=False, reason="vertex counts differ (rows, faces or materials per primitive: "
+                       + "; ".join(f"{p['material']} {p['nv']}/{p['nf']}" for p in pd) + " vs base "
+                       + "; ".join(f"{p['material']} {p['nv']}/{p['nf']}" for p in pb) + ")")
+        else:
+            uv_ok, tri_ok = 0, 0
+            for x, y in zip(pd, pb):
+                du = np.abs(M.UV[x["v0"]:x["v0"] + x["nv"]] - Mb.UV[y["v0"]:y["v0"] + y["nv"]]).max(1)
+                uv_ok += int((du <= uv_tol).sum())
+                fd = M.F[x["f0"]:x["f0"] + x["nf"]] - x["v0"]
+                fb = Mb.F[y["f0"]:y["f0"] + y["nf"]] - y["v0"]
+                tri_ok += int((fd == fb).all(1).sum())
+            rec["uv_equal_share"] = r(uv_ok / max(rec["rows"], 1), 6)
+            rec["triangles_equal_share"] = r(tri_ok / max(sum(p["nf"] for p in pd), 1), 6)
+            if uv_ok / max(rec["rows"], 1) < uv_share_min:
+                rec.update(matched=False, reason=f"rows do not correspond: only {rec['uv_equal_share']:.4f} of rows "
+                                                 f"carry the base's UV (needs {uv_share_min})")
+            else:
+                rec["matched"] = True
+                n0 = int(contact.sum())
+                for x, y in zip(pd, pb):
+                    rd = np.arange(x["v0"], x["v0"] + x["nv"])
+                    hit = row_contact_b[y["v0"]:y["v0"] + y["nv"]]
+                    contact[M.grp[rd[hit]]] = True
+                    comparable[M.grp[rd]] = True
+                rec["base_contact_vertices"] = int(contact.sum()) - n0
+        if not rec["matched"]:
+            unmatched.append(name)
+        meshes[name] = rec
+    near = grow_rings(M, E, contact, rings) & comparable
+    info = {"mesh": Mb.path, "base_piercing_edges": int(len(np.unique(pc["edge"]))),
+            "base_piercing_points": int(len(pc["P"])), "base_contact_vertices": int(cb.sum()),
+            "rings": int(rings), "near_vertices": int(near.sum()), "meshes": meshes,
+            "unmatched_meshes": unmatched or None, "seconds": r(time.time() - t0, 1)}
+    if unmatched:
+        info["fallback"] = (f"{', '.join(unmatched)}: not comparable with the base ({meshes[unmatched[0]]['reason']}); "
+                            "piercings there are judged by the rule without a base (visible FAIL, hidden REPORT)")
+    return {"near": near, "comparable": comparable, "info": info}
+
+
+def check_self_intersections(M, E, ctx, shots=None, rules=None, base=None):
+    """Closed-surface triangles that pass through each other (find_piercings).
+
+    With the locked close-up shots, each cluster is FAIL only when one of them sees a
+    point of its intersection curve (the first opaque surface along the camera ray is
+    the intersection itself): interpenetration a viewer can see. Clusters no close-up
+    sees (inside a crease, between touching toes, lips meeting inside the closed mouth)
+    are REPORT. Without shots every cluster is FAIL.
+
+    With base (base_relative(): the untouched base the character was morphed from), a
+    piercing whose edge ends and pierced-face corners all lie near the base's own
+    piercings is base design: REPORT, clustered and listed on its own. The rest (what the
+    build adds, and anything on a mesh that does not correspond to the base) is judged as
+    above."""
+    t0 = time.time()
+    closedf = M.closed_class_faces()
+    cls = "surface" if M.single_material else "skin x skin"
+    vis_rule = (", visible in a locked close-up (the first surface along a camera ray is the intersection "
+                "itself); hidden ones are REPORT") if shots else ""
+    base_rule = ""
+    if base is not None:
+        base_rule = (f"; base design (REPORT): piercings whose vertices all lie within {base['info']['rings']} "
+                     "rings of vertices that pierce in the untouched base (--base), matched by vertex index per mesh")
+    rule = f"0 {cls} edges piercing a non-adjacent triangle of the same surface{vis_rule}{base_rule}"
+    if not closedf.any():
+        return entry("hard_geometry", 0, "piercing edges", rule, "PASS"), []
+    pc = find_piercings(M, E)
+    P, E_id = pc["P"], pc["edge"]
     n_edges = int(len(np.unique(E_id)))
+    is_base = np.zeros(len(P), bool)
+    on_unmatched = np.zeros(len(P), bool)
+    if base is not None and len(P):
+        vs = np.c_[pc["a"], pc["b"], M.Fw[pc["face"]]]
+        on_unmatched = ~base["comparable"][vs].all(1)
+        is_base = base["near"][vs].all(1)
     finds = []
     n_cl = 0
     stats = {}
     if len(P):
-        lab_ = cluster_points(P, 0.005)
-        n_cl = int(len(np.unique(lab_)))
+        n_cl = int(len(np.unique(cluster_points(P, 0.005))))
         seen = intersection_visibility(M, P, shots) if shots else None
-        vis_cl, hid_cl = [], []
-        for c in np.unique(lab_):
-            s = np.flatnonzero(lab_ == c)
-            cen = P[s].mean(0)
-            at = P[s][np.argmin(np.linalg.norm(P[s] - cen, axis=1))]
-            ext = float(np.linalg.norm(P[s].max(0) - P[s].min(0))) * 1000 if len(s) > 1 else 0.0
-            cl = {"at": at, "n": int(len(s)), "edges": int(len(np.unique(E_id[s]))), "extent_mm": ext}
-            if seen is None:
-                vis_cl.append(cl)
-                continue
-            views = {}
-            for i in s:
-                for v in seen[i]:
-                    views[v] = views.get(v, 0) + 1
-            cl["views"] = views
-            cl["visible_points"] = int(sum(1 for i in s if seen[i]))
-            (vis_cl if views else hid_cl).append(cl)
-        vis_cl.sort(key=lambda d: -d["n"])
-        hid_cl.sort(key=lambda d: -d["n"])
+
+        def clusters(sel):
+            idx = np.flatnonzero(sel)
+            out = []
+            if not len(idx):
+                return out
+            lab_ = cluster_points(P[idx], 0.005)
+            for c in np.unique(lab_):
+                s = idx[lab_ == c]
+                cen = P[s].mean(0)
+                at = P[s][np.argmin(np.linalg.norm(P[s] - cen, axis=1))]
+                ext = float(np.linalg.norm(P[s].max(0) - P[s].min(0))) * 1000 if len(s) > 1 else 0.0
+                cl = {"at": at, "n": int(len(s)), "edges": int(len(np.unique(E_id[s]))), "extent_mm": ext,
+                      "unmatched": int(on_unmatched[s].sum())}
+                if seen is not None:
+                    views = {}
+                    for i in s:
+                        for v in seen[i]:
+                            views[v] = views.get(v, 0) + 1
+                    cl["views"] = views
+                    cl["visible_points"] = int(sum(1 for i in s if seen[i]))
+                out.append(cl)
+            out.sort(key=lambda d: -d["n"])
+            return out
+        new_cl = clusters(~is_base)
+        vis_cl = [c for c in new_cl if seen is None or c["views"]]
+        hid_cl = [c for c in new_cl if seen is not None and not c["views"]]
+        base_cl = clusters(is_base)
+        added = " (a contact the base does not have)" if base is not None else ""
         for cl in vis_cl[:20]:
-            note = "closed-surface triangles pass through each other"
+            note = "closed-surface triangles pass through each other" + added
             extra = {}
             if cl.get("views"):
                 best = max(cl["views"], key=cl["views"].get)
                 note += f", visible in {len(cl['views'])} close-up(s) ({cl['visible_points']} of {cl['n']} points)"
                 extra["view"] = best
+            if cl["unmatched"]:
+                note += f"; {cl['unmatched']} points on a mesh that does not correspond to the base"
             finds.append(finding("self_intersections", "piercing", "FAIL", cl["at"],
-                                 3 if cl["extent_mm"] * ctx["px_mm"] >= 2 else 2, value=cl["n"],
-                                 unit="piercing edges", size_mm=r(cl["extent_mm"], 1), note=note, **extra))
+                                 3 if cl["extent_mm"] * ctx["px_mm"] >= 2 else 2, value=cl["edges"],
+                                 points=cl["n"], unit="piercing edges", size_mm=r(cl["extent_mm"], 1), note=note, **extra))
         for cl in hid_cl[:12]:
-            finds.append(finding("self_intersections", "piercing_hidden", "REPORT", cl["at"], 1, value=cl["n"],
-                                 unit="piercing edges", size_mm=r(cl["extent_mm"], 1),
-                                 note="closed-surface triangles pass through each other where no locked close-up "
-                                      "sees it (inside a crease, between touching parts, inside the closed mouth)"))
+            finds.append(finding("self_intersections", "piercing_hidden", "REPORT", cl["at"], 1, value=cl["edges"],
+                                 points=cl["n"], unit="piercing edges", size_mm=r(cl["extent_mm"], 1),
+                                 note="closed-surface triangles pass through each other" + added + " where no "
+                                      "locked close-up sees it (inside a crease, between touching parts, inside "
+                                      "the closed mouth)"))
+        for cl in base_cl[:20]:
+            seen_in = ""
+            extra = {}
+            if cl.get("views"):
+                extra["view"] = max(cl["views"], key=cl["views"].get)
+                seen_in = f", visible in {len(cl['views'])} close-up(s)"
+            finds.append(finding("self_intersections", "piercing_base_design", "REPORT", cl["at"], 0, value=cl["edges"],
+                                 points=cl["n"], unit="piercing edges", size_mm=r(cl["extent_mm"], 1), base_design=True,
+                                 note=f"base design: the untouched base has this contact in its bind pose (every "
+                                      f"vertex within {base['info']['rings']} rings of its own piercings){seen_in}",
+                                 **extra))
         stats = {"visible_clusters": len(vis_cl), "hidden_clusters": len(hid_cl),
                  "visible_edges": int(sum(c["edges"] for c in vis_cl)),
                  "hidden_edges": int(sum(c["edges"] for c in hid_cl)),
                  "visibility": f"{len(shots)} close-up shots" if shots else "not tested (no shots): all FAIL"}
-    if not n_edges:
-        verdict = "PASS"
-    elif shots:
-        verdict = "FAIL" if stats.get("visible_clusters") else "REPORT"
-    else:
-        verdict = "FAIL"
-    return entry("hard_geometry", n_edges, "piercing edges", rule, verdict,
-                 clusters_5mm=n_cl, edges_cast=int(len(ent)), seconds=r(time.time() - t0, 1), **stats), finds
+        if base is not None:
+            stats.update(base_design_clusters=len(base_cl), base_design_edges=int(len(np.unique(E_id[is_base]))),
+                         new_edges=int(len(np.unique(E_id[~is_base]))),
+                         unmatched_points=int(on_unmatched.sum()),
+                         base_design_visible_clusters=sum(1 for c in base_cl if c.get("views")))
+    if base is not None:
+        stats["base"] = base["info"]
+    # without shots every new cluster counts as visible (FAIL); base design never gates
+    verdict = ("FAIL" if stats.get("visible_clusters") else "REPORT") if n_edges else "PASS"
+    note = None
+    if base is not None and base["info"].get("fallback"):
+        note = base["info"]["fallback"]
+    return entry("hard_geometry", n_edges, "piercing edges", rule, verdict, clusters_5mm=n_cl,
+                 edges_cast=pc["n_cast"], seconds=r(time.time() - t0, 1), note=note, **stats), finds
 
 
 def check_slivers_folds(M, E, ctx, rules):
@@ -806,7 +978,8 @@ def check_blobs(M, E, ctx, rules):
         st = np.r_[0, np.flatnonzero(rr[1:] != rr[:-1]) + 1]
         cnt_r = np.diff(np.r_[st, len(rr)])
         med = np.zeros(nc)
-        med[rr[st]] = hr[st + cnt_r // 2]
+        if len(rr):                                 # no ring at all: every candidate is a closed part
+            med[rr[st]] = hr[st + cnt_r // 2]       # (a lone cube); cnt < 6 rejects those below
         height = (hmax - med) * 1000
         kmax = np.zeros(nc)
         np.maximum.at(kmax, comp, K[ci])
@@ -1364,9 +1537,11 @@ def check_materials(M, ctx, rules):
 
 # ================================================================================ run
 
-def run_static(M, ctx, rules, landmarks, fast=False, shots=None):
+def run_static(M, ctx, rules, landmarks, fast=False, shots=None, base=None):
     """Every render-free check. Returns (checks, findings, extras). shots: the locked
-    close-up cameras; self-intersections they cannot see are REPORT instead of FAIL."""
+    close-up cameras; self-intersections they cannot see are REPORT instead of FAIL.
+    base: the untouched base Model the character was morphed from (same export): its
+    own contacts become base design (REPORT) in the self-intersection check."""
     checks, finds, extra, t = {}, [], {}, {}
 
     def tick(name, t0):
@@ -1396,7 +1571,8 @@ def run_static(M, ctx, rules, landmarks, fast=False, shots=None):
     finds += f
     tick("hard_geometry", t0)
     t0 = time.time()
-    checks["self_intersections"], f = check_self_intersections(M, E, ctx, shots=shots, rules=rules)
+    rel = base_relative(M, E, base, rules["base_rings"]) if base is not None else None
+    checks["self_intersections"], f = check_self_intersections(M, E, ctx, shots=shots, rules=rules, base=rel)
     finds += f
     tick("self_intersections", t0)
     t0 = time.time()

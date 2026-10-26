@@ -12,7 +12,7 @@ defects only visible on the surface (spurious edges, foreign colour, streaks).
 
   clean.py run MESH --out DIR [--front-axis=AXIS] [--ref ART.png] [--prev DIR]
                [--display inspect|desk] [--fast] [--rules RULES.json] [--no-studio]
-               [--blender EXE] [--design 'NAME=REGION[,REGION...]' ...]
+               [--blender EXE] [--design 'NAME=REGION[,REGION...]' ...] [--base BASE]
   clean.py selftest [--out DIR]
 
 run       writes DIR/clean.json (every check: value, unit, rule, verdict, evidence,
@@ -25,10 +25,15 @@ run       writes DIR/clean.json (every check: value, unit, rule, verdict, eviden
           OBJ or .blend that model_to_glb.py first writes as a rest-pose GLB in DIR.
           --design names a feature the reference art shows (body hair, face markings)
           and its regions: texture findings there are grouped and never gate.
+          --base names the untouched base the character was morphed from, exported
+          the same way (CC5: same subdivision level and export step, bind pose):
+          self-intersections the base already has are base design (REPORT); only the
+          ones the build adds can FAIL.
 selftest  injects holes, a crack, a blob, a texture seam, a streak, a shading
           gradient, JPEG blocking, and a visible and a hidden self-intersection into a
           synthetic textured mesh and reports recall and false positives per detector
-          (no Blender needed).
+          (no Blender needed); then a base with a built-in contact and a morph that
+          keeps it and adds a visible poke-through (--base).
 
 Display scales (--display): inspect = the head fills ~1000 px (4.4 screen px per
 character mm); desk = the whole 1.75 m body ~900 px tall (0.5 px/mm). Close-up
@@ -59,6 +64,10 @@ RULES = {
     # hard geometry
     "crack_pair_mm": 2.0, "facet_px": 1.0, "facet_share_max": 0.05,
     "normal_dev_deg": 10.0, "normal_share_max": 0.01, "sliver_deg": 2.0, "fold_deg": 150.0,
+    # --base: a piercing is base design when its vertices lie within this many edge rings of
+    # vertices that pierce in the base; 4 = one edge of the level-0 cage a CC5 morph moves, at
+    # subdivision level 2 (each level halves the edges); 2 at level 1, 1 at level 0
+    "base_rings": 4,
     # soft geometry
     "blob": {"radius_mm": 7.0, "max_aniso": 2.2, "max_extent_mm": 16.0, "ring_coherence": 0.8,
              "min_height_mm": 0.3, "mirror_mm": 8.0, "midline_mm": 4.0, "max_findings": 12},
@@ -389,14 +398,14 @@ def start_blender(args, mesh, shots_path, rdir):
     return subprocess.Popen(cmd, stdout=logf, stderr=subprocess.STDOUT), logf
 
 
-def as_glb(args, mesh, out):
+def as_glb(args, mesh, out, prefix=""):
     """The mesh checks read GLB. Any other model the gate takes (FBX, OBJ, .blend) is first
     written as a static rest-pose GLB with its materials (model_to_glb.py, in Blender)."""
     if mesh.suffix.lower() == ".glb":
         return mesh
     import bclient
     exe = bclient.find_blender(args.blender)
-    dst = out / (mesh.stem + "_rest.glb")
+    dst = out / (prefix + mesh.stem + "_rest.glb")
     r = subprocess.run([exe, "-b", "--factory-startup", "-P", str(HERE / "model_to_glb.py"), "--", str(mesh), str(dst)],
                        capture_output=True, text=True, encoding="utf-8", errors="replace")
     if not dst.exists():
@@ -464,6 +473,17 @@ def run(args):
     L = cs.landmarks(M.V)
     log(f"loaded {mesh.name}: {M.nf} faces, {len(M.mat_names)} primitives, single material: {M.single_material}")
     design = parse_design(args.design)
+    # the untouched base the character was morphed from, exported the same way: its own
+    # skin-into-skin contacts are base design in the self-intersection check
+    Mb, base_rec = None, None
+    if getattr(args, "base", None):
+        bsrc = Path(args.base).resolve()
+        bglb = as_glb(args, bsrc, out, prefix="base_")
+        Mb = cm.Model(str(bglb), args.front_axis)
+        base_rec = {"source": str(bsrc), "source_sha256": sha256(bsrc), "glb": str(bglb),
+                    "source_format": bsrc.suffix.lower().lstrip("."), "faces": int(Mb.nf),
+                    "rings": rules["base_rings"]}
+        log(f"base {bglb.name}: {Mb.nf} faces")
 
     # locked cameras: --prev reuses the previous run's shots, anchored to the mesh's world
     prev, to_cur, anchor = None, None, None
@@ -488,7 +508,7 @@ def run(args):
 
     # ------------------------------------------------------------- render-free
     closeup_shots = {k: v for k, v in shots.items() if v["kind"] == "closeup"}
-    checks, finds, extra = cm.run_static(M, ctx, rules, L, fast=args.fast, shots=closeup_shots or None)
+    checks, finds, extra = cm.run_static(M, ctx, rules, L, fast=args.fast, shots=closeup_shots or None, base=Mb)
     for f in finds:
         f.setdefault("view", None)
 
@@ -706,7 +726,7 @@ def run(args):
             f["_px_mm"] = shots[f["view"]]["px_per_mm"]
     per_view = {}
     for f in allf:
-        if f["verdict"] in ("PASS",) or f.get("design"):
+        if f["verdict"] in ("PASS",) or f.get("design") or f.get("base_design"):
             continue
         v = f.get("view") or "-"
         per_view.setdefault(v, []).append(f)
@@ -717,7 +737,7 @@ def run(args):
             listed.add(f["id"])
     for f in allf:
         f["listed_in_review"] = f["id"] in listed
-        if (f["id"] in listed or f.get("design")) and f.get("view"):
+        if (f["id"] in listed or f.get("design") or f.get("base_design")) and f.get("view"):
             s = shots[f["view"]]
             imgs = {"studio": on_black(studio.get(f["view"])), "flat": keep_imgs[f["view"]]["flat"],
                     "clay": keep_imgs[f["view"]]["clay"]}
@@ -752,8 +772,11 @@ def run(args):
         pf = [dict(f, rig=to_cur(f["rig"]) if to_cur else f["rig"])
               for f in prev.get("findings", []) if f["verdict"] in ("FAIL", "NEEDS_REVIEW")]
         cur = [f for f in allf if f["verdict"] in ("FAIL", "NEEDS_REVIEW")]
+        # still there but no longer gating (a piercing that is now base design): within the
+        # match radius, or inside the current finding's own extent
+        cur_report = [f for f in allf if f["verdict"] == "REPORT"]
         used = set()
-        persisting, removed = [], []
+        persisting, removed, reclassified = [], [], []
         for p in pf:
             best, bd = None, None
             for f in cur:
@@ -766,6 +789,17 @@ def run(args):
                 used.add(best["id"])
                 best["prev"] = {"id": p["id"], "distance_mm": round(float(bd), 1), "status": "persisting"}
                 persisting.append({"id": best["id"], "prev_id": p["id"], "detector": p["detector"]})
+                continue
+            for f in cur_report:
+                if f["check"] != p["check"]:
+                    continue
+                d = np.linalg.norm(np.asarray(f["rig"]) - p["rig"]) * 1000
+                if d <= max(rules["prev_match_mm"], (f.get("size_mm") or 0) / 2) and (bd is None or d < bd):
+                    best, bd = f, d
+            if best:
+                reclassified.append({"prev_id": p["id"], "detector": p["detector"], "verdict_before": p["verdict"],
+                                     "id": best["id"], "now_detector": best["detector"],
+                                     "now_verdict": best["verdict"], "distance_mm": round(float(bd), 1)})
             else:
                 removed.append({"prev_id": p["id"], "detector": p["detector"], "rig": p["rig"],
                                 "region": p.get("region"), "verdict": p["verdict"]})
@@ -775,8 +809,9 @@ def run(args):
                 f["prev"] = {"status": "new"}
         prev_out = {"dir": str(Path(args.prev).resolve()), "matched_within_mm": rules["prev_match_mm"],
                     "frame_anchor": anchor,
-                    "removed": removed, "persisting": persisting, "new": new,
-                    "counts": {"removed": len(removed), "persisting": len(persisting), "new": len(new)},
+                    "removed": removed, "persisting": persisting, "new": new, "reclassified": reclassified,
+                    "counts": {"removed": len(removed), "persisting": len(persisting), "new": len(new),
+                               "reclassified": len(reclassified)},
                     "verdict_before": prev.get("verdict"),
                     "check_changes": {c: {"before": prev["checks"][c]["verdict"], "now": e["verdict"]}
                                       for c, e in checks.items() if c in prev.get("checks", {})
@@ -801,6 +836,7 @@ def run(args):
                        "render_px_per_mm": rules["render_px_mm"], "sweep_px_per_mm": rules["sweep_px_mm"]},
            "ref": str(Path(args.ref).resolve()) if args.ref else None,
            "source_format": ctx["source_format"],
+           "base": base_rec,
            "design": {n: [" ".join(sorted(s)) for s in sets] for n, sets in design} or None,
            "verdict": verdict, "check_counts": counts, "checks": checks,
            "findings": allf, "finding_counts": {v: sum(f["verdict"] == v for f in allf) for v in VERDICT_RANK
@@ -821,6 +857,12 @@ def run(args):
                "setup_error": sorted(c for c, e in checks.items() if e["verdict"] == "SETUP_ERROR"),
                "findings": res["finding_counts"], "prev": prev_out["counts"] if prev_out else None,
                "seconds": res["timing"]["total_s"]}
+    if base_rec:
+        si = checks["self_intersections"]
+        summary["self_intersections"] = {k: si.get(k) for k in ("verdict", "value", "new_edges", "base_design_edges",
+                                                               "visible_clusters", "hidden_clusters",
+                                                               "base_design_clusters")}
+        summary["self_intersections"]["fallback"] = (si.get("base") or {}).get("fallback")
     print(json.dumps(summary))
     return res
 
@@ -919,7 +961,9 @@ def write_review(out, res, shots):
         p = res["prev"]
         L.append("")
         L.append(f"Against `{p['dir']}` (was {p['verdict_before']}): {p['counts']['removed']} removed, "
-                 f"{p['counts']['persisting']} persisting, {p['counts']['new']} new.")
+                 f"{p['counts']['persisting']} persisting, {p['counts']['new']} new"
+                 + (f", {p['counts']['reclassified']} still there but now report only (e.g. base design)"
+                    if p["counts"].get("reclassified") else "") + ".")
         for c, ch in p["check_changes"].items():
             L.append(f"- `{c}`: {ch['before']} -> {ch['now']}")
     L.append("")
@@ -936,8 +980,9 @@ def write_review(out, res, shots):
     L.append("")
     fs = [f for f in res["findings"] if f.get("listed_in_review")]
     design = [f for f in res["findings"] if f.get("design")]
+    based = [f for f in res["findings"] if f.get("base_design")]
     hidden = [f for f in res["findings"] if not f.get("listed_in_review") and f["verdict"] != "PASS"
-              and not f.get("design")]
+              and not f.get("design") and not f.get("base_design")]
     L.append(f"{len(fs)} findings listed (at most 8 per view, merged within 5 mm); {len(hidden)} more in "
              "`clean.json`.")
     L.append("")
@@ -976,6 +1021,23 @@ def write_review(out, res, shots):
             by = ", ".join(f"{n} {k.replace('_', ' ')}" for k, n in f.get("grouped", {}).items())
             L.append(f"- **{f['id']}** {f['design']}: {f.get('region')} ({by}); view {f.get('view')}"
                      + (f"; crop `{f['crop']}`" if f.get("crop") else ""))
+    si = res["checks"].get("self_intersections", {})
+    if si.get("base"):
+        b = si["base"]
+        L.append("")
+        L.append("## Base design (contacts the untouched base already has)")
+        L.append("")
+        L.append(f"Base `{b['mesh']}`: {b['base_piercing_edges']} piercing edges in its bind pose. Piercings of "
+                 f"this model whose vertices all lie within {b['rings']} rings of them: "
+                 f"{si.get('base_design_edges', 0)} edges in {si.get('base_design_clusters', 0)} clusters, report "
+                 f"only; {si.get('new_edges', 0)} edges are new and judged as before.")
+        if b.get("fallback"):
+            L.append("")
+            L.append(f"**Not comparable:** {b['fallback']}.")
+        L.append("")
+        for f in based:
+            L.append(f"- **{f['id']}** {f.get('region')} | rig {f['rig']} | {f['value']} {f.get('unit') or ''} | "
+                     f"{f.get('size_mm')} mm; view {f.get('view')}" + (f"; crop `{f['crop']}`" if f.get("crop") else ""))
     L.append("")
     L.append(RUBRIC)
     (out / "review.md").write_text("\n".join(L) + "\n", encoding="utf-8")
@@ -1006,6 +1068,10 @@ def main():
     r.add_argument("--design", action="append", default=[], metavar="NAME=REGION[,REGION...]",
                    help="a feature the reference art shows (body hair, face markings) and the regions it covers, "
                         "e.g. 'body hair=torso front,arm,leg': texture findings there are grouped, never gate")
+    r.add_argument("--base", metavar="BASE",
+                   help="the untouched base the character was morphed from (CC5: its .ccAvatar exported the same "
+                        "way as MESH: same subdivision level, same export step, bind pose): skin-into-skin contacts "
+                        "the base already has are base design (REPORT), not FAIL")
     s = sub.add_parser("selftest")
     s.add_argument("--out")
     a = ap.parse_args()
