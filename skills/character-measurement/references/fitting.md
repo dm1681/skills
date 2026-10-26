@@ -122,7 +122,7 @@ hair at the temples and any circlet on the forehead. Check the overlay.
   After a revert, the barrier around the culprits is stiffened ten-fold.
   Triangles folded in the base, and their neighbours, are not sound surface:
   their scores swing with the crease. Tripo meshes carry hundreds of them; the
-  raw Trilleria export has 420.
+  raw test-character export has 420.
 
 DreamSim and identity scores are gates, never losses. An image model driving
 vertices produces fragmented, self-intersecting geometry, and the gate would
@@ -191,7 +191,7 @@ fixtures only, never calibration.
 |---|---|---|
 | Selftest, known answer | Tripo Studio GLB, 956k triangles. Head scaled by 8/4/6% in x/y/z. Trained on full-body front, head front and head q_right; head q_left held out. | Held out: IoU 0.951 -> 0.992, keypoints 10.0 -> 1.4 px. 81% of the true displacement recovered (mean residual 0.9 of 5.0 mm). No reverts, flips or new folds. 13 s end to end. |
 | Selftest, nvdiffrast | Same | 82% recovered; held out: IoU 0.992, keypoints 1.1 px. Same as DRTK within noise. |
-| Face, real art | Raw Tripo Trilleria export as GLB: 1.9M triangles, 14 parts. Region `face`, 19.5k vertices. Trained on full-body front, head front and 02_Head_45L; 06_Head_45R held out. | Keypoint error: held out 13.0 -> 11.7 px; head front 9.6 -> 6.6; 02_Head_45L 8.9 -> 7.0; full body 7.2 -> 6.4. Head-window IoU +0.0007. Max move 5.8 mm. No reversed or new folded triangles; UVs, indices and images byte-identical. 24 s end to end. |
+| Face, real art | Raw Tripo export of a test character as GLB: 1.9M triangles, 14 parts. Region `face`, 19.5k vertices. Trained on full-body front, head front and 02_Head_45L; 06_Head_45R held out. | Keypoint error: held out 13.0 -> 11.7 px; head front 9.6 -> 6.6; 02_Head_45L 8.9 -> 7.0; full body 7.2 -> 6.4. Head-window IoU +0.0007. Max move 5.8 mm. No reversed or new folded triangles; UVs, indices and images byte-identical. 24 s end to end. |
 | Face, gate | `gate.py` against the converted base, `--prev` | Regression PASS. Head-front tier 4: identity cosine 0.332 -> 0.404 and DreamSim 0.182 -> 0.175, both beyond noise. Held out: +0.011 / -0.009, within noise. Tier 1 DreamSim 0.1295 -> 0.1377, within noise; still LOOKALIKE. |
 | Arms, real art | Same mesh. Region: a keypoint-built arms mask on `fullbody_front`. No held-out view: no second reference shows the arms. | Fitter IoU 0.903 -> 0.907. Gate `iou_aligned` 0.9114 -> 0.9148, boundary 0.461 -> 0.447 % of height: still `BORDERLINE`. The fit moved 5 mm of a 10-20 mm gap (5-10 px at 954 px tall) before crease triangles at the bracelet stopped it. |
 
@@ -220,7 +220,7 @@ What this means for a run:
   head-scale identity by 0.065 but dropped tier-1 identity by 0.06, past its
   0.045 allowance: regression `FAIL`. Balancing the data terms gave the
   full-body face points equal say and brought tier 1 within noise. Always gate.
-- **Normals are a check, not a driver.** DAViD normals on the Trilleria
+- **Normals are a check, not a driver.** DAViD normals on the test character's
   references disagree with the mesh by 18-26 degrees on average. The weak term
   moved that by under a degree, and on the held-out view it got 0.6 degrees
   worse. Leave `--normals` off unless a run needs the check.
