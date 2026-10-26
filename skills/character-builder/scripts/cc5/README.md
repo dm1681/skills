@@ -246,7 +246,7 @@ JSON with `status`, the log tail and the step's `RESULT`. Use absolute paths eve
   the untouched base already has are design, so run clean.py with `--base` (step 6). What
   the base has depends on the level. Neutral_M's level-0 bind OBJ had 624 piercing skin
   edges (the closed lips, the inner eye corners, touching toes). Its level-2 Unity FBX
-  has 508, all at the inner eye corners and the mouth corners. On the bodybuilder Zevs
+  has 508, all at the inner eye corners and the mouth corners. On a bodybuilder test character
   (level 2), `--base` turned those four contacts into base design (563 edges). These
   stayed new and visible, so FAIL: the full lip line (390 edges, the wrap presses the lips
   together along their length), the toes (8 clusters, 627 edges), and the glutes and inner
