@@ -34,15 +34,17 @@ covers, for example `--design 'body hair=torso front,hips front,arm,leg front'` 
 `--base` names the untouched base a CC5 character was morphed from, exported the same
 way as MESH (same subdivision level, same export step, bind pose). Skin pressed into skin
 that the base already has is then base design (`REPORT`); only the self-intersections the
-build adds can `FAIL`. See [Base design](#base-design---base).
+build adds can `FAIL`, and only when they are deeper than pressed contact. See
+[Base design](#base-design---base) and [Contact depth](#contact-depth).
 
 ## Outputs
 
 ```
 DIR/clean.json        every check: value, unit, rule, verdict, evidence, finding ids;
                       every finding located in rig coordinates
-DIR/review.md         the checks table, the findings list (at most 8 per view) and the
-                      reviewer rubric: hand this to the reviewer agent
+DIR/review.md         the checks table, the findings list (at most 8 per view), the
+                      design, contact and base-design sections and the reviewer rubric:
+                      hand this to the reviewer agent
 DIR/contact_sheet.png every shot (studio), findings circled (red FAIL, orange review)
 DIR/findings/<id>.png studio | flat | clay crops of one finding, the finding circled
 DIR/overlays/<shot>_detectors.png  flat look at half resolution: cyan spurious edges,
@@ -82,8 +84,11 @@ detector within 8 mm of the mirrored position; `null` on the midline),
 `in_face_feature` (share inside eyes, brows or lips), `colour_vs_ref_dE` (with
 `--ref`: distance from the nearest reference colour), `dense` (a cluster of short
 findings, see below), `prev` (with `--prev`), `base_design` (with `--base`: a contact
-the base already has). Self-intersection findings give `value` in unique piercing
-edges and `points` in piercing points (each edge is cast both ways).
+the base already has), `contact` (surfaces pressed together). Self-intersection findings
+give `value` in unique piercing edges, `points` in piercing points (each edge is cast both
+ways), and the cluster's penetration depth: `depth_mm` (p95), `depth_max_mm`,
+`depth_from`, `depth_samples`, `depth_bounded` and `rim_depth_mm` (see
+[Contact depth](#contact-depth)).
 
 ## Display scales
 
@@ -152,11 +157,63 @@ user decision and is recorded.
 | `cracks` | 0 boundary vertex pairs from different loops of the closed material closer than 2 mm | a weld that opened (material border, island split) |
 | `faceting` | <= 5% of closed-surface edge length with a sagitta over 1 px. An edge of length L turning by angle t deviates from its arc by L*t/8 | a polygonal silhouette is visible past 1 px; 5% is the default tolerance |
 | `normals` | <= 1% of stored normals on smooth surface (all edges at the vertex under 20 deg) deviate > 10 deg from the area-weighted geometric normal; none flipped (> 90 deg) | stale normals shade the old shape |
-| `self_intersections` | 0 closed-surface edges piercing a non-adjacent triangle of the same surface (skin x skin, or the whole single material), in clusters (5 mm) that a locked close-up sees: the first opaque surface along the camera ray to an intersection point lies within 0.5 mm of it. Clusters no close-up sees (inside a crease, between touching toes, lips meeting inside the closed mouth) are `REPORT`. With `--base`, a piercing whose edge ends and pierced-face corners all lie within 4 edge rings of vertices that pierce in the untouched base is base design (`REPORT`, its own `piercing_base_design` findings); the rest is judged as above. Every welded edge is cast as a segment both ways; a hit counts only if it crosses the face at an angle and lands on it | interpenetration a viewer can see (fused fingers, lips through lips); an intersection point lies on both surfaces, so a visible one is where the camera ray stops. Contact the base already has in its bind pose is the base's design (user decision, 2026-10-26); what the build adds is not |
+| `self_intersections` | 0 closed-surface edges piercing a non-adjacent triangle of the same surface (skin x skin, or the whole single material), in clusters (5 mm) that a locked close-up sees: the first opaque surface along the camera ray to an intersection point lies within 0.5 mm of it. Clusters no close-up sees (inside a crease, between touching toes, lips meeting inside the closed mouth) are `REPORT`. A seen cluster whose penetration depth (p95) is at most `contact_depth_mm` (1.0) is contact (`REPORT`, its own `piercing_contact` findings); a deeper one pokes through and FAILs. See [Contact depth](#contact-depth). With `--base`, a piercing whose edge ends and pierced-face corners all lie within 4 edge rings of vertices that pierce in the untouched base is base design (`REPORT`, its own `piercing_base_design` findings); the rest is judged as above. Every welded edge is cast as a segment both ways; a hit counts only if it crosses the face at an angle and lands on it | interpenetration a viewer can see (fused fingers, lips through lips); an intersection point lies on both surfaces, so a visible one is where the camera ray stops. Surfaces pressed less than 1 mm into each other read as one crease at the inspect scale (user tolerance, 2026-10-26). Contact the base already has in its bind pose is the base's design (user decision, 2026-10-26); what the build adds is not |
 | `slivers` | report only: faces with a minimum angle under 2 deg | they shade badly only where normals disagree |
 | `folds` | `NEEDS_REVIEW`: edges whose faces turn more than 150 deg | crumples; deep creases are legitimate |
 | `backfaces` (screen) | no back face of the closed surface visible from outside in any shot; the finding sits where the line of sight enters | a hole, a fold or flipped faces, as the viewer sees it |
 | `camera_alignment` | studio silhouette IoU >= 0.97 with the ray-cast silhouette in every shot, same rig box | setup |
+
+### Contact depth
+
+Closed lips, touching toes and the crease between the glutes or inner thighs press skin into
+skin. That leaves the same visible intersection curve as geometry poking through other
+geometry, so visibility cannot tell the two apart. Depth can. The user decided (2026-10-26):
+pressed contact under about 1 mm deep is recorded for review (`REPORT`), and deeper
+poke-through fails. This rule sits on top of the other two: only clusters a close-up sees
+can `FAIL`, and with `--base` the contacts the base already has stay base design.
+
+- **The lens.** Inside an intersection curve, each surface runs through the other's volume.
+  Together the two surfaces wall a lens where the volumes overlap. A vertex on a wall is
+  buried.
+- **Buried vertices.** The inner end of each piercing edge (the end behind the pierced
+  face) is buried. From the inner ends, a flood runs over the closed surface. It never
+  crosses a piercing edge, so the intersection curve bounds it. It keeps a vertex when the
+  closed surface's winding number 0.01 mm outside the vertex is 1 or more. Rays to infinity
+  in 13 fixed directions count the surfaces they leave minus the surfaces they enter, and
+  the median decides, so a ray that escapes through a hole (an eye opening) does not. The
+  flood stops 60 mm from the nearest piercing point.
+- **Depth of a vertex**: its distance to the other surface. 26 rays leave the vertex, 13
+  within 45 degrees of its inward normal (across the lens to the other wall) and 13 within
+  45 degrees of its outward normal (where the other volume ends just outside the vertex).
+  The depth is the nearest first hit that leaves a volume through a back face. Hits on the
+  vertex's own faces are skipped, and a first hit that enters a volume does not count.
+  The intersection curve lies on the other surface too, so the depth is at most the
+  distance to the nearest curve point of the vertex's wall. This bound catches a ray that
+  misses the other wall. `depth_bounded` counts the samples it set.
+- **Depth of a cluster**: the p95 of the depths of its buried vertices (the walls its inner
+  ends lie on), plus the max. The p95 decides. The max is recorded and shown in
+  `review.md`, so a reviewer sees a deep spike inside a shallow contact. When no buried
+  vertex was measured (a contact under 0.01 mm, or one next to a hole), the cluster falls
+  back to its rim depth (`depth_from: rim`): how far its inner ends lie behind the planes
+  of the faces they pierce.
+- **Validation.** On a CC5 bodybuilder (2026-10-26), the p95 of every lens with two separate
+  walls agreed within 0.3 mm with the closest-point distance from each wall to the other
+  (no rays). The lips and the glute cleft each form one wall, joined where their curves
+  end. Split by normal direction into their two sides, they agreed within 0.1 mm.
+- **Why not the edge alone.** An inner end sits next to the curve, so it shows only the rim
+  of the lens, never its middle. Across a wall standing on the skin it measures how far the
+  edge runs past the wall, not how deep the wall sinks: on the self-test's 0.5 mm contact
+  the rim read 0.74 mm and the lens 0.50 mm. `rim_depth_mm` ([p95, max]) records it.
+- **Tolerance.** `contact_depth_mm` (1.0) is a user tolerance: at the inspect scale
+  (4.4 px/mm), surfaces within 1 mm of each other read as one crease. A `--rules` override
+  is a user decision and is recorded.
+- **Outputs.** Contact findings (`piercing_contact`, `contact: true`, severity 1) get crops
+  and their own section in `review.md`, sorted by depth and outside the per-view cap.
+  `checks.self_intersections` adds `fail_clusters`, `contact_clusters`, `fail_edges`,
+  `contact_edges`, `contact_depth_mm` and `depth` (buried, measured and curve-bound
+  vertices, walls, flood rounds, seconds, method); `visible_clusters` counts both kinds.
+  With `--prev`, an earlier `FAIL` that is now contact is listed as `reclassified`, not as
+  `removed`.
 
 ### Base design (`--base`)
 
@@ -164,7 +221,7 @@ A CC5 character is a morph of a base whose bind pose already presses skin into s
 Neutral_M at subdivision level 2 does so at the inner eye corners and the mouth
 corners. The user decided (2026-10-26) that those contacts are design. The check
 therefore fails only the intersections the build adds. Every other check, and the
-visibility rule for new intersections, stays as it is.
+visibility and contact rules for new intersections, stay as they are.
 
 - **The base.** BASE is the untouched base template the character was morphed from
   (for example `Neutral_M.ccAvatar` from CC5's templates). Do not use a fitted base
@@ -312,14 +369,17 @@ clean.py) still matches in rig frames: re-run it first.
 
 `clean.py selftest` builds a capsule normalised to the rig (radius 50 mm, ~1 mm
 edges and ~5-6 texels/mm in a 300 mm band) with a tileable skin texture, injects
-holes, a ring cut (crack), a blob, a half-sunk cube (piercing, seen by its close-up:
-must be `FAIL`), two interpenetrating cubes 45 mm inside the body (seen by no camera:
-must be `REPORT`), a delta-E 8 UV seam step, a 1 mm dark streak, a 10 L* directional
-bake and (separately) quality-8 JPEG blocking, and scores recall and false positives
-per detector on the defects mesh and a clean twin, for a named skin material and a
-single unnamed material, then runs the whole pipeline once without Blender. It
-passes only with full recall and no false positives. Run it after changing any
-detector.
+holes, a ring cut (crack), a blob, a half-sunk 6 mm cube (a 3 mm poke-through seen by
+its close-up: must be `FAIL`), a 6 mm cube sunk 0.5 mm (pressed contact seen from 35
+degrees above: must be contact, `REPORT`), two interpenetrating cubes 45 mm inside the
+body (seen by no camera: must be `REPORT`), a delta-E 8 UV seam step, a 1 mm dark
+streak, a 10 L* directional bake and (separately) quality-8 JPEG blocking, and scores
+recall and false positives per detector on the defects mesh and a clean twin, for a
+named skin material and a single unnamed material. Both visible cubes must also measure
+within half of their injected depth (they read 2.9 and 0.5 mm). It then runs the whole
+pipeline once without Blender, where the contact cube must be listed under `## Contact`
+in `review.md`. It passes only with full recall and no false positives. Run it after
+changing any detector.
 
 The base-relative case (`--base`) builds three files with one capsule. The base has a
 built-in contact: a 6 mm skin cube half sunk into the front of the body, plus a second
@@ -348,17 +408,22 @@ in `review.md`.
   findings.
 - Self-intersections between coplanar overlapping faces are not found (no edge
   crosses a face).
-- Visibility cannot tell surfaces pressed into each other from one poking through:
-  both leave the intersection curve visible as a crease. Close-ups looking into a
-  crease (glutes and inner thighs from `hips_back` and `hips_front`, toes from the
-  foot shots, the closed lips from the head shots) see it, so those clusters `FAIL`
-  unless the base has the same contact (`--base`). Which contacts the base has depends
-  on the subdivision level. Neutral_M's bind OBJ (level 0) had 624 piercing edges at
-  the lips, the inner eye corners and the toes. Its level-2 Unity FBX has 508, in 4
-  clusters: the inner eye corners and the mouth corners. The rest of the lip line, the
-  toes and the thighs do not cross at level 2. On a bodybuilder built from it, `--base`
-  made the eye and mouth corners base design (563 edges). The full lip line, the toes,
-  and the glutes and inner thighs stayed new (1524 edges, 21 visible clusters).
+- Which contacts the base has depends on the subdivision level. Neutral_M's bind OBJ
+  (level 0) had 624 piercing edges at the lips, the inner eye corners and the toes. Its
+  level-2 Unity FBX has 508, in 4 clusters: the inner eye corners and the mouth corners.
+  The rest of the lip line, the toes and the thighs do not cross at level 2. On a
+  bodybuilder built from it, `--base` made the eye and mouth corners base design (563
+  edges). Of the 21 visible new clusters, 6 toe clusters were contact (0.5-1.0 mm p95).
+  The lip line (1.4 mm), the big toes (1.6 mm), the glute cleft (2.4 mm) and the inner
+  thighs (20 mm) still `FAIL`.
+- Depth: the p95 can hide a small deep spike inside a wide shallow contact, so
+  `review.md` shows the max beside it. A grazing contact whose curve is only partly found
+  (an edge crossing a face at under 0.06 degrees is not detected) can leave buried
+  vertices whose rays meet no wall. Their depth is then the distance to the nearest
+  found curve point, an upper bound that can reach several millimetres. This error only
+  raises the depth, toward `FAIL`, and `depth_bounded` counts such samples. On the
+  bodybuilder, a hidden 12-vertex contact in the crotch read 5.8 mm p95 this way, while
+  its two sides lay at most 0.7 mm apart.
 - The studio look shows hair cards and alpha; flat and clay do not. CC5's eye
   overlays render with Blender's alpha, not CC5's eye shaders: expect faint light arcs
   above the eyes in the studio crops.

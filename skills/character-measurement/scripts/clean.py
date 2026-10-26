@@ -30,10 +30,11 @@ run       writes DIR/clean.json (every check: value, unit, rule, verdict, eviden
           self-intersections the base already has are base design (REPORT); only the
           ones the build adds can FAIL.
 selftest  injects holes, a crack, a blob, a texture seam, a streak, a shading
-          gradient, JPEG blocking, and a visible and a hidden self-intersection into a
-          synthetic textured mesh and reports recall and false positives per detector
-          (no Blender needed); then a base with a built-in contact and a morph that
-          keeps it and adds a visible poke-through (--base).
+          gradient, JPEG blocking, and self-intersections (a visible 3 mm poke-through,
+          a visible 0.5 mm pressed contact, a hidden one) into a synthetic textured mesh
+          and reports recall and false positives per detector (no Blender needed); then
+          a base with a built-in contact and a morph that keeps it and adds a visible
+          poke-through (--base).
 
 Display scales (--display): inspect = the head fills ~1000 px (4.4 screen px per
 character mm); desk = the whole 1.75 m body ~900 px tall (0.5 px/mm). Close-up
@@ -68,6 +69,10 @@ RULES = {
     # vertices that pierce in the base; 4 = one edge of the level-0 cage a CC5 morph moves, at
     # subdivision level 2 (each level halves the edges); 2 at level 1, 1 at level 0
     "base_rings": 4,
+    # a seen self-intersection no deeper than this (p95 of its buried vertices' distance to the
+    # other surface) is surfaces pressed together: contact, REPORT. User tolerance (2026-10-26):
+    # at the inspect scale (4.4 px/mm) surfaces within 1 mm of each other read as one crease
+    "contact_depth_mm": 1.0,
     # soft geometry
     "blob": {"radius_mm": 7.0, "max_aniso": 2.2, "max_extent_mm": 16.0, "ring_coherence": 0.8,
              "min_height_mm": 0.3, "mirror_mm": 8.0, "midline_mm": 4.0, "max_findings": 12},
@@ -726,7 +731,7 @@ def run(args):
             f["_px_mm"] = shots[f["view"]]["px_per_mm"]
     per_view = {}
     for f in allf:
-        if f["verdict"] in ("PASS",) or f.get("design") or f.get("base_design"):
+        if f["verdict"] in ("PASS",) or f.get("design") or f.get("base_design") or f.get("contact"):
             continue
         v = f.get("view") or "-"
         per_view.setdefault(v, []).append(f)
@@ -737,7 +742,7 @@ def run(args):
             listed.add(f["id"])
     for f in allf:
         f["listed_in_review"] = f["id"] in listed
-        if (f["id"] in listed or f.get("design") or f.get("base_design")) and f.get("view"):
+        if (f["id"] in listed or f.get("design") or f.get("base_design") or f.get("contact")) and f.get("view"):
             s = shots[f["view"]]
             imgs = {"studio": on_black(studio.get(f["view"])), "flat": keep_imgs[f["view"]]["flat"],
                     "clay": keep_imgs[f["view"]]["clay"]}
@@ -772,8 +777,8 @@ def run(args):
         pf = [dict(f, rig=to_cur(f["rig"]) if to_cur else f["rig"])
               for f in prev.get("findings", []) if f["verdict"] in ("FAIL", "NEEDS_REVIEW")]
         cur = [f for f in allf if f["verdict"] in ("FAIL", "NEEDS_REVIEW")]
-        # still there but no longer gating (a piercing that is now base design): within the
-        # match radius, or inside the current finding's own extent
+        # still there but no longer gating (a piercing that is now base design or contact):
+        # within the match radius, or inside the current finding's own extent
         cur_report = [f for f in allf if f["verdict"] == "REPORT"]
         used = set()
         persisting, removed, reclassified = [], [], []
@@ -860,7 +865,8 @@ def run(args):
     if base_rec:
         si = checks["self_intersections"]
         summary["self_intersections"] = {k: si.get(k) for k in ("verdict", "value", "new_edges", "base_design_edges",
-                                                               "visible_clusters", "hidden_clusters",
+                                                               "visible_clusters", "fail_clusters",
+                                                               "contact_clusters", "hidden_clusters",
                                                                "base_design_clusters")}
         summary["self_intersections"]["fallback"] = (si.get("base") or {}).get("fallback")
     print(json.dumps(summary))
@@ -962,7 +968,7 @@ def write_review(out, res, shots):
         L.append("")
         L.append(f"Against `{p['dir']}` (was {p['verdict_before']}): {p['counts']['removed']} removed, "
                  f"{p['counts']['persisting']} persisting, {p['counts']['new']} new"
-                 + (f", {p['counts']['reclassified']} still there but now report only (e.g. base design)"
+                 + (f", {p['counts']['reclassified']} still there but now report only (base design or contact)"
                     if p["counts"].get("reclassified") else "") + ".")
         for c, ch in p["check_changes"].items():
             L.append(f"- `{c}`: {ch['before']} -> {ch['now']}")
@@ -981,8 +987,9 @@ def write_review(out, res, shots):
     fs = [f for f in res["findings"] if f.get("listed_in_review")]
     design = [f for f in res["findings"] if f.get("design")]
     based = [f for f in res["findings"] if f.get("base_design")]
+    contact = [f for f in res["findings"] if f.get("contact")]
     hidden = [f for f in res["findings"] if not f.get("listed_in_review") and f["verdict"] != "PASS"
-              and not f.get("design") and not f.get("base_design")]
+              and not f.get("design") and not f.get("base_design") and not f.get("contact")]
     L.append(f"{len(fs)} findings listed (at most 8 per view, merged within 5 mm); {len(hidden)} more in "
              "`clean.json`.")
     L.append("")
@@ -1022,6 +1029,25 @@ def write_review(out, res, shots):
             L.append(f"- **{f['id']}** {f['design']}: {f.get('region')} ({by}); view {f.get('view')}"
                      + (f"; crop `{f['crop']}`" if f.get("crop") else ""))
     si = res["checks"].get("self_intersections", {})
+
+    def depth_txt(f):
+        return (f"depth {f['depth_mm']} mm p95, {f['depth_max_mm']} mm max"
+                + (" (rim only)" if f.get("depth_from") == "rim" else "")) if f.get("depth_mm") is not None else ""
+    if contact:
+        tol = si.get("contact_depth_mm", res["rules"].get("contact_depth_mm"))
+        L.append("")
+        L.append("## Contact (surfaces pressed together)")
+        L.append("")
+        L.append(f"Self-intersections a close-up sees whose penetration depth (p95) is at most {tol} mm: "
+                 f"{si.get('contact_edges', 0)} edges in {si.get('contact_clusters', 0)} clusters, report only "
+                 "(closed lips, touching toes, the crease between the glutes or inner thighs). Check each crop: a "
+                 "crease is contact, skin poking out through skin is not. A max far above the p95 marks a spot to "
+                 "look at.")
+        L.append("")
+        for f in sorted(contact, key=lambda f: -(f.get("depth_mm") or 0)):
+            L.append(f"- **{f['id']}** {f.get('region')} | rig {f['rig']} | {f['value']} {f.get('unit') or ''} | "
+                     f"{depth_txt(f)} | {f.get('size_mm')} mm; view {f.get('view')}"
+                     + (f"; crop `{f['crop']}`" if f.get("crop") else ""))
     if si.get("base"):
         b = si["base"]
         L.append("")
@@ -1037,7 +1063,8 @@ def write_review(out, res, shots):
         L.append("")
         for f in based:
             L.append(f"- **{f['id']}** {f.get('region')} | rig {f['rig']} | {f['value']} {f.get('unit') or ''} | "
-                     f"{f.get('size_mm')} mm; view {f.get('view')}" + (f"; crop `{f['crop']}`" if f.get("crop") else ""))
+                     f"{depth_txt(f)} | {f.get('size_mm')} mm; view {f.get('view')}"
+                     + (f"; crop `{f['crop']}`" if f.get("crop") else ""))
     L.append("")
     L.append(RUBRIC)
     (out / "review.md").write_text("\n".join(L) + "\n", encoding="utf-8")

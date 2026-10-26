@@ -10,9 +10,12 @@ millimetre defects are resolved. Injected:
                  makes the crack
   cracks         the ring cut: two boundary loops 0.5 mm apart
   blob           a 2 mm Gaussian bump, sigma 2.5 mm (front left)
-  self_inters.   a closed 6 mm skin cube half sunk into the surface (side): visible from
-                 its close-up, so FAIL; and two interpenetrating 8 mm skin cubes deep
-                 inside the body, which no camera sees: REPORT, never FAIL
+  self_inters.   a closed 6 mm skin cube half sunk into the surface (side), a 3 mm
+                 poke-through: visible from its close-up and deeper than 1 mm, so FAIL; a
+                 6 mm skin cube sunk 0.5 mm (front right), pressed contact: visible from
+                 its close-up but no deeper than 1 mm, so contact (REPORT); and two
+                 interpenetrating 8 mm skin cubes deep inside the body, which no camera
+                 sees: REPORT, never FAIL
   uv_seams       the texture's left edge darkened 8 L* (ramping off inward), so the
                  UV seam at the back steps by delta-E 8
   thin_streaks   a 1 mm wide, 40 mm long line 20 L* darker (front centre); also a
@@ -278,9 +281,11 @@ DEFECTS = {
     "cut": (180.0, 1.15),
     "blob": (-30.0, 0.85),
     "pierce": (100.0, 0.78),
+    "contact": (-60.0, 0.95),
     "streak": (0.0, 0.90),
     "seam_z": 0.88,
 }
+PIERCE_MM, CONTACT_MM = 3.0, 0.5          # how deep the two visible cubes sink into the skin
 
 
 def build(variant, material, out):
@@ -308,13 +313,20 @@ def build(variant, material, out):
         radial /= np.maximum(np.linalg.norm(radial, axis=1, keepdims=True), 1e-12)
         V = V + radial * (0.002 * np.exp(-dist ** 2 / (2 * 0.0025 ** 2)))[:, None]
         exp["blobs"] = [b + radial[nearest_row(V, b)] * 0.002]
-        # piercing: a closed 6 mm skin cube half sunk into the surface
+        # piercing: a closed 6 mm skin cube half sunk into the surface, a 3 mm poke-through
         q = on_surface(*DEFECTS["pierce"])
         i = nearest_row(V, q)
-        Vc, UVc, Fc = cube(q, radial[i], 0.006, UV[i])
+        Vc, UVc, Fc = cube(q + radial[i] * (0.003 - PIERCE_MM / 1000), radial[i], 0.006, UV[i])
         F = np.r_[F, Fc + len(V)]
         V, UV = np.r_[V, Vc], np.r_[UV, UVc]
         exp["self_intersections"] = [q]
+        # pressed contact: a 6 mm skin cube sunk only 0.5 mm, its crease open to its close-up
+        qc = on_surface(*DEFECTS["contact"])
+        ic = nearest_row(V, qc)
+        Vc, UVc, Fc = cube(qc + radial[ic] * (0.003 - CONTACT_MM / 1000), radial[ic], 0.006, UV[ic])
+        F = np.r_[F, Fc + len(V)]
+        V, UV = np.r_[V, Vc], np.r_[UV, UVc]
+        exp["self_intersections_contact"] = [qc]
         # hidden: two interpenetrating cubes on the axis, 45 mm inside the surface
         for c, nrm in ((np.array([0.0, 0.0, 0.95]), [1.0, 0.3, 0.2]), (np.array([0.004, 0.002, 0.953]), [0.2, 1.0, 0.4])):
             Vh, UVh, Fh = cube(c, nrm, 0.008, UV[i])
@@ -392,6 +404,10 @@ def screen_shots(exp):
                            ("seam", (180.0, DEFECTS["seam_z"])), ("blob", DEFECTS["blob"]),
                            ("pierce", DEFECTS["pierce"])):
         shots[f"st_{name}"] = cs.make_shot(f"st_{name}", on_surface(phi, z), phi, 0, 120, 6.0, region="selftest")
+    # from 35 deg above, like the base case: straight down the normal the cube's outer face
+    # would hide the crease of a shallow contact
+    phi, z = DEFECTS["contact"]
+    shots["st_contact"] = cs.make_shot("st_contact", on_surface(phi, z), phi, 35, 120, 6.0, region="selftest")
     return shots
 
 
@@ -529,17 +545,30 @@ def main(args):
                 row["fp_clean_at"] = [f["rig"] for f in fpcl[:3]]
             table.append(row)
             ok &= row["pass"]
-        # visibility: the sunk cube is seen from its close-up (FAIL), the buried pair by no camera (REPORT)
-        vis = [f for f in finds_d if f["check"] == "self_intersections" and f["verdict"] == "FAIL"]
-        hid = [f for f in finds_d if f["check"] == "self_intersections" and f["verdict"] == "REPORT"]
-        for label, want_list, got_list in (("self_intersections visible -> FAIL", exp["self_intersections"], vis),
-                                           ("self_intersections hidden -> REPORT", exp["self_intersections_hidden"],
-                                            hid)):
+        # visibility and depth: the 3 mm poke-through is seen from its close-up and deeper than
+        # the contact tolerance (FAIL); the 0.5 mm pressed contact is seen but shallow (contact,
+        # REPORT); the buried pair is seen by no camera (REPORT). The measured depth must also
+        # recover the injected one within half of it.
+        si = [f for f in finds_d if f["check"] == "self_intersections"]
+        tol_mm = rules["contact_depth_mm"]
+        for label, want_list, got_list, depth in (
+                ("self_intersections 3 mm poke-through -> FAIL", exp["self_intersections"],
+                 [f for f in si if f["verdict"] == "FAIL"], PIERCE_MM),
+                ("self_intersections 0.5 mm contact -> contact REPORT", exp["self_intersections_contact"],
+                 [f for f in si if f["detector"] == "piercing_contact" and f["verdict"] == "REPORT"], CONTACT_MM),
+                ("self_intersections hidden -> REPORT", exp["self_intersections_hidden"],
+                 [f for f in si if f["detector"] == "piercing_hidden"], None)):
             rec = sum(any(near(f, x, TOL["self_intersections"]) for f in got_list) for x in want_list)
             wrong = [f for f in got_list if not any(near(f, x, TOL["self_intersections"]) for x in want_list)]
             row = {"setup": setup, "detector": label, "injected": len(want_list), "recalled": rec,
                    "false_pos_defect_mesh": len(wrong), "false_pos_clean_mesh": "", "pass": rec == len(want_list)
                    and not wrong}
+            if depth is not None:
+                got = [f.get("depth_mm") for f in got_list]
+                row["expected"] = f"depth {depth} mm ({'>' if depth > tol_mm else '<='} {tol_mm} mm)"
+                row["got"] = "depth " + ", ".join(f"{d} mm p95 / {f.get('depth_max_mm')} max ({f.get('depth_from')})"
+                                                  for d, f in zip(got, got_list))
+                row["pass"] &= bool(got) and all(d is not None and 0.5 * depth <= d <= 1.5 * depth for d in got)
             table.append(row)
             ok &= row["pass"]
         for det, ch, want in (("baked_lighting", checks_d, "FAIL"), ("baked_lighting", checks_c, "PASS"),
@@ -568,9 +597,15 @@ def main(args):
         return a
     try:
         r = clean.run(args_for(out / "selftest_defects_Std.glb", out / "run"))
+        # the 0.5 mm contact cube sits in hips_front's frame: contact, listed under ## Contact
+        con = [f for f in r["findings"] if f["check"] == "self_intersections"
+               and near(f, on_surface(*DEFECTS["contact"]), TOL["self_intersections"])]
         smoke = {"verdict": r["verdict"], "fails": sorted(c for c, e in r["checks"].items() if e["verdict"] == "FAIL"),
-                 "pass": r["verdict"] == "FAIL" and {"holes", "cracks", "baked_lighting"} <= set(
-                     c for c, e in r["checks"].items() if e["verdict"] == "FAIL")}
+                 "contact": sorted({f["detector"] for f in con}),
+                 "contact_section": "## Contact" in (out / "run" / "review.md").read_text(encoding="utf-8")}
+        smoke["pass"] = (r["verdict"] == "FAIL" and {"holes", "cracks", "baked_lighting"} <= set(
+            c for c, e in r["checks"].items() if e["verdict"] == "FAIL")
+            and smoke["contact"] == ["piercing_contact"] and smoke["contact_section"])
         ok &= smoke["pass"]
     except Exception as e:  # noqa: BLE001 -- recorded as a failed self-test
         smoke = {"error": repr(e), "pass": False}

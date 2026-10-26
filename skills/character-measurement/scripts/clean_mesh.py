@@ -516,12 +516,15 @@ def check_faceting(M, E, ctx, rules):
                  evidence_hint="silhouettes in renders/head_left_studio.png and head_q_left", note=note)
 
 
-def vertex_normals_geo(M):
+def vertex_normals_geo(M, faces=None):
+    """Area-weighted geometric normal per welded vertex, over all faces or a face mask."""
     nrep = np.zeros((M.nw, 3))
-    wn = M.fn * M.farea[:, None]
+    Fw, wn = M.Fw, M.fn * M.farea[:, None]
+    if faces is not None:
+        Fw, wn = Fw[faces], wn[faces]
     for k in range(3):
         for c in range(3):
-            nrep[:, c] += np.bincount(M.Fw[:, k], weights=wn[:, c], minlength=M.nw)
+            nrep[:, c] += np.bincount(Fw[:, k], weights=wn[:, c], minlength=M.nw)
     return nrep / np.maximum(np.linalg.norm(nrep, axis=1, keepdims=True), 1e-20)
 
 
@@ -635,6 +638,174 @@ def find_piercings(M, E):
     eid = np.concatenate(eids)
     return {"P": np.concatenate(pts), "edge": eid, "a": a[eid], "b": b[eid], "face": np.concatenate(faces),
             "n_cast": int(len(ent))}
+
+
+# ------------------------------------------------------------------ penetration depth
+# Skin pressed into skin (closed lips, touching toes, the crease between the glutes) and
+# geometry poking through other geometry both leave an intersection curve, and a close-up
+# can see both. Depth tells them apart. Inside the curve, each surface runs through the
+# other's volume: the two surfaces wall a lens where the volumes overlap. A vertex on a wall
+# is buried, and its depth is its distance to the other wall, which it would have to cross
+# to get out.
+
+def fib_dirs(n, seed=0):
+    """n unit directions spread over the sphere, turned by a fixed random rotation so that
+    no direction lines up with the mesh's axes or symmetry planes."""
+    i = np.arange(n) + 0.5
+    z = 1 - 2 * i / n
+    ph = math.pi * (1 + 5 ** 0.5) * i
+    s = np.sqrt(1 - z * z)
+    q, _ = np.linalg.qr(np.random.default_rng(seed).standard_normal((3, 3)))
+    return np.c_[s * np.cos(ph), s * np.sin(ph), z] @ q.T
+
+
+def winding_outside(M, verts, nrm, eps=1e-5, ndir=13, seed=0):
+    """Winding number of the closed surface at the point eps (m) outside each vertex along
+    its normal: per direction, the surfaces a ray to infinity leaves minus those it enters;
+    the median of ndir directions, so that a ray through a hole in the surface does not
+    decide. 0 is outside the body; 1 or more is inside another part of it (buried)."""
+    import open3d as o3d
+    if not len(verts):
+        return np.zeros(0)
+    scn, faces = M.scene("closed")
+    D = fib_dirs(ndir, seed)
+    org = np.repeat(M.Vw[verts] + eps * nrm, ndir, 0)
+    dirs = np.tile(D, (len(verts), 1))
+    ans = scn.list_intersections(o3d.core.Tensor(np.c_[org, dirs].astype(np.float32)))
+    rid = ans["ray_ids"].numpy().astype(np.int64)
+    pid = ans["primitive_ids"].numpy().astype(np.int64)
+    leave = np.sign((dirs[rid] * M.fn[faces[pid]]).sum(1))     # +1 leaves a volume, -1 enters one
+    w = np.bincount(rid, weights=leave, minlength=len(org)).reshape(len(verts), ndir)
+    return np.median(w, axis=1)
+
+
+def cone_dirs(n, angles_deg=(25.0, 45.0), k=6):
+    """Per unit normal: the inward normal -n, and k directions on each cone of the given
+    half-angles around it (the rings turned half a step against each other)."""
+    a = np.where(np.abs(n[:, :1]) < 0.9, np.array([[1.0, 0.0, 0.0]]), np.array([[0.0, 1.0, 0.0]]))
+    t1 = np.cross(n, a)
+    t1 /= np.maximum(np.linalg.norm(t1, axis=1, keepdims=True), 1e-20)
+    t2 = np.cross(n, t1)
+    out = [-n]
+    for j, ang in enumerate(angles_deg):
+        al = math.radians(ang)
+        for i in range(k):
+            ph = 2 * math.pi * (i + 0.5 * j) / k
+            out.append(-math.cos(al) * n + math.sin(al) * (math.cos(ph) * t1 + math.sin(ph) * t2))
+    return np.stack(out, 1)
+
+
+def wall_depth(M, verts, nrm):
+    """Distance (m) from each buried vertex to the other surface: over 26 rays from the
+    vertex, 13 within 45 deg of its inward normal (across the lens to its other wall) and 13
+    within 45 deg of its outward normal (where the other volume ends just outside the
+    vertex), the nearest first hit that leaves a volume through a back face. Hits on the
+    vertex's own faces are skipped (a ray meets them only at the vertex), so a vertex buried
+    by a few micrometres still meets the wall just across it. A ray whose first hit enters a
+    volume (a front face) does not count. nan where no ray qualifies."""
+    import open3d as o3d
+    if not len(verts):
+        return np.zeros(0)
+    scn, faces = M.scene("closed")
+    D = np.concatenate([cone_dirs(nrm), cone_dirs(-nrm)], 1)
+    N, K = D.shape[:2]
+    d = D.reshape(-1, 3)
+    vr = np.repeat(verts, K)
+    ans = scn.list_intersections(o3d.core.Tensor(np.c_[M.Vw[vr], d].astype(np.float32)))
+    rid = ans["ray_ids"].numpy().astype(np.int64)
+    t = ans["t_hit"].numpy().astype(np.float64)
+    fg = faces[ans["primitive_ids"].numpy().astype(np.int64)]
+    keep = ~(M.Fw[fg] == vr[rid, None]).any(1) & (t > 0)
+    rid, t, fg = rid[keep], t[keep], fg[keep]
+    o = np.lexsort((t, rid))
+    rid, t, fg = rid[o], t[o], fg[o]
+    first = np.r_[True, rid[1:] != rid[:-1]] if len(rid) else np.zeros(0, bool)
+    rid, t, fg = rid[first], t[first], fg[first]
+    back = (d[rid] * M.fn[fg]).sum(1) > 0
+    best = np.full(N * K, np.inf)
+    best[rid[back]] = t[back]
+    dep = best.reshape(N, K).min(1)
+    return np.where(np.isfinite(dep), dep, np.nan)
+
+
+def lens_depths(M, E, pc, reach=0.06, eps=1e-5, max_buried=300_000):
+    """Penetration depth at the piercings of find_piercings().
+
+    Each piercing's inner end, the end of the edge that lies behind the pierced face, is
+    buried. From the inner ends a flood runs over the closed surface without crossing a
+    piercing edge (the intersection curve). It keeps a vertex when the body's winding number
+    just outside it is 1 or more (winding_outside), and it stops `reach` (m) from the
+    nearest piercing point. The connected pieces it keeps are lens walls. Every wall vertex
+    gets its distance to the other wall (wall_depth), at most its distance to the nearest
+    piercing point of its own wall: the curve lies on the other surface too.
+
+    Returns per piercing point `inner` (welded vertex) and `rim` (m, how far the inner end
+    lies behind the pierced face's plane: what the edge alone shows next to the curve); per
+    welded vertex `wall` (wall id, -1 if not buried), `depth` (m, nan where not measured)
+    and `bounded` (no ray met the other wall, so the curve bound set the depth); and `info`
+    for clean.json."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+    from scipy.spatial import cKDTree
+    t0 = time.time()
+    P, a, b, f = pc["P"], pc["a"], pc["b"], pc["face"]
+    nf = M.fn[f]
+    sa = ((M.Vw[a] - P) * nf).sum(1)
+    sb = ((M.Vw[b] - P) * nf).sum(1)
+    inner = np.where(sa <= sb, a, b)
+    rim = np.maximum(-np.minimum(sa, sb), 0.0)
+    closedf = M.closed_class_faces()
+    nrm = vertex_normals_geo(M, closedf)
+    nw = M.nw
+    ent = E.uniq[closedf[E.face[E.uniq]]]
+    lo, hi = E.lo[ent], E.hi[ent]
+    curve = np.isin(lo * nw + hi, np.unique(a * nw + b))       # find_piercings gives a < b
+    lo, hi = lo[~curve], hi[~curve]
+    A = coo_matrix((np.ones(len(lo), np.int8), (lo, hi)), shape=(nw, nw)).tocsr()
+    A = (A + A.T).tocsr()
+    tree = cKDTree(P)
+    state = np.zeros(nw, np.int8)                       # 0 untested, 1 buried, 2 not buried or out of reach
+    front = np.unique(inner)
+    rounds, capped = 0, False
+    while len(front):
+        rounds += 1
+        dist, _ = tree.query(M.Vw[front], distance_upper_bound=reach)
+        near = np.isfinite(dist)
+        state[front] = 2
+        cand = front[near]
+        bur = cand[winding_outside(M, cand, nrm[cand], eps) >= 1]
+        state[bur] = 1
+        if int((state == 1).sum()) > max_buried:
+            capped = True
+            break
+        nb = np.unique(A[bur].indices)
+        front = nb[state[nb] == 0]
+    buried = state == 1
+    sel = buried[lo] & buried[hi]
+    G = coo_matrix((np.ones(int(sel.sum()), np.int8), (lo[sel], hi[sel])), shape=(nw, nw))
+    _, lab = connected_components(G, directed=False)
+    wall = np.where(buried, lab, -1)
+    depth = np.full(nw, np.nan)
+    bv = np.flatnonzero(buried)
+    ray = wall_depth(M, bv, nrm[bv])
+    # the intersection curve lies on the other surface too, so a wall vertex lies no deeper
+    # than its distance to the nearest curve point of its own wall: a bound on any ray that
+    # misses the other wall
+    curve = np.full(len(bv), np.inf)
+    w_pt, wv = wall[inner], wall[bv]
+    for w in np.unique(wv):
+        pts, sel = P[w_pt == w], np.flatnonzero(wv == w)
+        if len(pts):
+            curve[sel] = cKDTree(pts).query(M.Vw[bv[sel]])[0]
+    dep = np.fmin(ray, curve)
+    depth[bv] = np.where(np.isfinite(dep), dep, np.nan)
+    bounded = np.zeros(nw, bool)
+    bounded[bv] = ~(ray <= curve)                       # no ray reached the wall: the curve bound decides
+    info = {"buried_vertices": int(len(bv)), "walls": int(len(np.unique(lab[bv]))) if len(bv) else 0,
+            "measured_vertices": int(np.isfinite(depth[bv]).sum()), "curve_bound_vertices": int(bounded.sum()),
+            "flood_rounds": rounds, "reach_mm": reach * 1000, "capped_at": max_buried if capped else None,
+            "seconds": r(time.time() - t0, 1)}
+    return {"inner": inner, "rim": rim, "wall": wall, "depth": depth, "bounded": bounded, "info": info}
 
 
 # ------------------------------------------------------------- base-relative contacts
@@ -753,11 +924,17 @@ def base_relative(M, E, Mb, rings, uv_tol=1e-6, uv_share_min=0.999):
 def check_self_intersections(M, E, ctx, shots=None, rules=None, base=None):
     """Closed-surface triangles that pass through each other (find_piercings).
 
-    With the locked close-up shots, each cluster is FAIL only when one of them sees a
+    With the locked close-up shots, each cluster can FAIL only when one of them sees a
     point of its intersection curve (the first opaque surface along the camera ray is
     the intersection itself): interpenetration a viewer can see. Clusters no close-up
     sees (inside a crease, between touching toes, lips meeting inside the closed mouth)
-    are REPORT. Without shots every cluster is FAIL.
+    are REPORT. Without shots every cluster counts as seen.
+
+    Every cluster gets its penetration depth (lens_depths: p95 and max of the distances of
+    its buried vertices to the other surface). A seen cluster no deeper (p95) than
+    rules["contact_depth_mm"] is surfaces pressed together (closed lips, touching toes, the
+    crease between the glutes): contact, REPORT, listed on its own. A deeper seen cluster
+    pokes through: FAIL.
 
     With base (base_relative(): the untouched base the character was morphed from), a
     piercing whose edge ends and pierced-face corners all lie near the base's own
@@ -765,15 +942,18 @@ def check_self_intersections(M, E, ctx, shots=None, rules=None, base=None):
     build adds, and anything on a mesh that does not correspond to the base) is judged as
     above."""
     t0 = time.time()
+    tol_mm = float((rules or {}).get("contact_depth_mm", 1.0))
     closedf = M.closed_class_faces()
     cls = "surface" if M.single_material else "skin x skin"
     vis_rule = (", visible in a locked close-up (the first surface along a camera ray is the intersection "
                 "itself); hidden ones are REPORT") if shots else ""
+    contact_rule = (f"; contact (REPORT): seen clusters whose penetration depth (p95 of their buried vertices' "
+                    f"distance to the other surface) is at most {tol_mm:g} mm, surfaces pressed together")
     base_rule = ""
     if base is not None:
         base_rule = (f"; base design (REPORT): piercings whose vertices all lie within {base['info']['rings']} "
                      "rings of vertices that pierce in the untouched base (--base), matched by vertex index per mesh")
-    rule = f"0 {cls} edges piercing a non-adjacent triangle of the same surface{vis_rule}{base_rule}"
+    rule = f"0 {cls} edges piercing a non-adjacent triangle of the same surface{vis_rule}{contact_rule}{base_rule}"
     if not closedf.any():
         return entry("hard_geometry", 0, "piercing edges", rule, "PASS"), []
     pc = find_piercings(M, E)
@@ -791,6 +971,23 @@ def check_self_intersections(M, E, ctx, shots=None, rules=None, base=None):
     if len(P):
         n_cl = int(len(np.unique(cluster_points(P, 0.005))))
         seen = intersection_visibility(M, P, shots) if shots else None
+        dep = lens_depths(M, E, pc)
+        bv = np.flatnonzero(dep["wall"] >= 0)
+        b_wall, b_depth, b_bound = dep["wall"][bv], dep["depth"][bv], dep["bounded"][bv]
+
+        def depth_of(s):
+            """Penetration depth of the cluster with points s: over the lens walls its inner
+            ends lie on; without a measured wall, over the rim (inner end behind the pierced
+            face), which is all an edge shows next to the curve."""
+            walls = np.unique(dep["wall"][dep["inner"][s]])
+            on = np.isin(b_wall, walls[walls >= 0]) & np.isfinite(b_depth)
+            dv = b_depth[on]
+            rim = dep["rim"][s]
+            vals, src = (dv, "lens") if len(dv) else (rim, "rim")
+            return {"depth_mm": float(np.percentile(vals, 95)) * 1000, "depth_max_mm": float(vals.max()) * 1000,
+                    "depth_from": src, "depth_samples": int(len(vals)),
+                    "depth_bounded": int(b_bound[on].sum()) if len(dv) else 0,
+                    "rim_depth_mm": [r(np.percentile(rim, 95) * 1000, 2), r(rim.max() * 1000, 2)]}
 
         def clusters(sel):
             idx = np.flatnonzero(sel)
@@ -805,6 +1002,7 @@ def check_self_intersections(M, E, ctx, shots=None, rules=None, base=None):
                 ext = float(np.linalg.norm(P[s].max(0) - P[s].min(0))) * 1000 if len(s) > 1 else 0.0
                 cl = {"at": at, "n": int(len(s)), "edges": int(len(np.unique(E_id[s]))), "extent_mm": ext,
                       "unmatched": int(on_unmatched[s].sum())}
+                cl.update(depth_of(s))
                 if seen is not None:
                     views = {}
                     for i in s:
@@ -815,29 +1013,56 @@ def check_self_intersections(M, E, ctx, shots=None, rules=None, base=None):
                 out.append(cl)
             out.sort(key=lambda d: -d["n"])
             return out
+
+        def depth_fields(cl):
+            return {"depth_mm": r(cl["depth_mm"], 2), "depth_max_mm": r(cl["depth_max_mm"], 2),
+                    "depth_from": cl["depth_from"], "depth_samples": cl["depth_samples"],
+                    "depth_bounded": cl["depth_bounded"], "rim_depth_mm": cl["rim_depth_mm"]}
+
+        def depth_note(cl):
+            return (f"penetration depth {cl['depth_mm']:.2f} mm p95, {cl['depth_max_mm']:.2f} mm max"
+                    + (" (rim only: no buried vertex measured)" if cl["depth_from"] == "rim" else "")
+                    + (f" ({cl['depth_bounded']} of {cl['depth_samples']} samples are curve bounds: no ray met "
+                       "the other wall)" if cl["depth_bounded"] else ""))
         new_cl = clusters(~is_base)
         vis_cl = [c for c in new_cl if seen is None or c["views"]]
         hid_cl = [c for c in new_cl if seen is not None and not c["views"]]
+        deep_cl = [c for c in vis_cl if c["depth_mm"] > tol_mm]
+        con_cl = [c for c in vis_cl if c["depth_mm"] <= tol_mm]
         base_cl = clusters(is_base)
         added = " (a contact the base does not have)" if base is not None else ""
-        for cl in vis_cl[:20]:
-            note = "closed-surface triangles pass through each other" + added
+        for cl in deep_cl[:20]:
+            note = "closed-surface triangles pass through each other" + added + f", {depth_note(cl)}, deeper than " \
+                   f"the {tol_mm:g} mm of pressed contact"
             extra = {}
             if cl.get("views"):
                 best = max(cl["views"], key=cl["views"].get)
-                note += f", visible in {len(cl['views'])} close-up(s) ({cl['visible_points']} of {cl['n']} points)"
+                note += f"; visible in {len(cl['views'])} close-up(s) ({cl['visible_points']} of {cl['n']} points)"
                 extra["view"] = best
             if cl["unmatched"]:
                 note += f"; {cl['unmatched']} points on a mesh that does not correspond to the base"
             finds.append(finding("self_intersections", "piercing", "FAIL", cl["at"],
                                  3 if cl["extent_mm"] * ctx["px_mm"] >= 2 else 2, value=cl["edges"],
-                                 points=cl["n"], unit="piercing edges", size_mm=r(cl["extent_mm"], 1), note=note, **extra))
+                                 points=cl["n"], unit="piercing edges", size_mm=r(cl["extent_mm"], 1), note=note,
+                                 **depth_fields(cl), **extra))
+        for cl in con_cl[:20]:
+            note = (f"contact: surfaces pressed together{added}, {depth_note(cl)}, within the {tol_mm:g} mm of "
+                    "pressed contact")
+            extra = {}
+            if cl.get("views"):
+                extra["view"] = max(cl["views"], key=cl["views"].get)
+                note += f"; visible in {len(cl['views'])} close-up(s) ({cl['visible_points']} of {cl['n']} points)"
+            if cl["unmatched"]:
+                note += f"; {cl['unmatched']} points on a mesh that does not correspond to the base"
+            finds.append(finding("self_intersections", "piercing_contact", "REPORT", cl["at"], 1, value=cl["edges"],
+                                 points=cl["n"], unit="piercing edges", size_mm=r(cl["extent_mm"], 1), contact=True,
+                                 note=note, **depth_fields(cl), **extra))
         for cl in hid_cl[:12]:
             finds.append(finding("self_intersections", "piercing_hidden", "REPORT", cl["at"], 1, value=cl["edges"],
                                  points=cl["n"], unit="piercing edges", size_mm=r(cl["extent_mm"], 1),
                                  note="closed-surface triangles pass through each other" + added + " where no "
                                       "locked close-up sees it (inside a crease, between touching parts, inside "
-                                      "the closed mouth)"))
+                                      f"the closed mouth); {depth_note(cl)}", **depth_fields(cl)))
         for cl in base_cl[:20]:
             seen_in = ""
             extra = {}
@@ -847,12 +1072,23 @@ def check_self_intersections(M, E, ctx, shots=None, rules=None, base=None):
             finds.append(finding("self_intersections", "piercing_base_design", "REPORT", cl["at"], 0, value=cl["edges"],
                                  points=cl["n"], unit="piercing edges", size_mm=r(cl["extent_mm"], 1), base_design=True,
                                  note=f"base design: the untouched base has this contact in its bind pose (every "
-                                      f"vertex within {base['info']['rings']} rings of its own piercings){seen_in}",
-                                 **extra))
-        stats = {"visible_clusters": len(vis_cl), "hidden_clusters": len(hid_cl),
+                                      f"vertex within {base['info']['rings']} rings of its own piercings){seen_in}; "
+                                      f"{depth_note(cl)}", **depth_fields(cl), **extra))
+        stats = {"visible_clusters": len(vis_cl), "fail_clusters": len(deep_cl), "contact_clusters": len(con_cl),
+                 "hidden_clusters": len(hid_cl),
                  "visible_edges": int(sum(c["edges"] for c in vis_cl)),
+                 "fail_edges": int(sum(c["edges"] for c in deep_cl)),
+                 "contact_edges": int(sum(c["edges"] for c in con_cl)),
                  "hidden_edges": int(sum(c["edges"] for c in hid_cl)),
-                 "visibility": f"{len(shots)} close-up shots" if shots else "not tested (no shots): all FAIL"}
+                 "contact_depth_mm": tol_mm,
+                 "depth": dict(dep["info"], method=(
+                     "per cluster, p95 and max over its buried vertices (the inner ends of its piercing edges and "
+                     "the vertices joined to them without crossing the intersection curve, where the body's winding "
+                     "number just outside the vertex is 1 or more) of the distance to the other surface: the "
+                     "nearest back-face first hit of 26 rays within 45 deg of the inward or outward normal, at most "
+                     "the distance to the nearest point of the wall's intersection curve; without a buried vertex, "
+                     "the inner ends' distance behind the pierced face's plane")),
+                 "visibility": f"{len(shots)} close-up shots" if shots else "not tested (no shots): all seen"}
         if base is not None:
             stats.update(base_design_clusters=len(base_cl), base_design_edges=int(len(np.unique(E_id[is_base]))),
                          new_edges=int(len(np.unique(E_id[~is_base]))),
@@ -860,8 +1096,8 @@ def check_self_intersections(M, E, ctx, shots=None, rules=None, base=None):
                          base_design_visible_clusters=sum(1 for c in base_cl if c.get("views")))
     if base is not None:
         stats["base"] = base["info"]
-    # without shots every new cluster counts as visible (FAIL); base design never gates
-    verdict = ("FAIL" if stats.get("visible_clusters") else "REPORT") if n_edges else "PASS"
+    # without shots every new cluster counts as seen; contact, hidden and base design never gate
+    verdict = ("FAIL" if stats.get("fail_clusters") else "REPORT") if n_edges else "PASS"
     note = None
     if base is not None and base["info"].get("fallback"):
         note = base["info"]["fallback"]
