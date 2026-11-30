@@ -22,12 +22,16 @@ Then, over all tiles at once:
             their mean, the correction decays into each island): first per seam vertex,
             then per texel along every seam edge (seam_band_px), where a step that varies
             along an edge or hugs it (a stroke or streak running along the seam) survives
-            the vertex pass
+            the vertex pass; with seam_subd_glb the texel pass runs again on the UV seams
+            of the subdivided deliverable
+  graft     before the seams: the base's own skin, tone-matched, in the parts where the
+            projection fails close up (graft_parts; see graft.py)
   iris      the reference art's iris colour (or the target's painted one) tints the
             base's iris textures and goes to wrap.json for the round trip
 """
 import json
 import re
+from pathlib import Path
 
 import numpy as np
 from PIL import Image
@@ -36,7 +40,7 @@ from scipy.sparse import coo_matrix, diags
 from scipy.sparse.linalg import spsolve
 from scipy.spatial import cKDTree
 
-from . import glb, iris as irs, use_cm
+from . import glb, graft, iris as irs, regions, use_cm
 from .glb import Caster, lin, luminance, mk, srgb
 from .models import Base, Target
 from .ws import LABELS
@@ -384,7 +388,8 @@ def seam_edges(tiles):
     return out
 
 
-def seam_band(ws, tiles, imgs, S, rounds=2, depths=(1.0, 2.5, 4.0), lateral=(-1.5, 0.0, 1.5), sigma=1.5):
+def seam_band(ws, tiles, imgs, S, rounds=2, depths=(1.0, 2.5, 4.0), lateral=(-1.5, 0.0, 1.5), sigma=1.5,
+              band_px=None):
     """Texel-level colour match across every welded UV seam and tile border.
 
     The vertex-level levelling matches colours at seam vertices only, from one texel per
@@ -395,7 +400,7 @@ def seam_band(ws, tiles, imgs, S, rounds=2, depths=(1.0, 2.5, 4.0), lateral=(-1.
     laterals, the way clean.py measures a seam) gives the step, and each side takes half of
     it: fully up to 4 texels in, fading to nothing at seam_band_px, smoothed across
     neighbouring points. Two rounds."""
-    band = float(ws.param("seam_band_px")) * S / 4096.0
+    band = float(ws.param("seam_band_px") if band_px is None else band_px) * S / 4096.0
     edges = seam_edges(tiles)
     if band <= 0 or not edges:
         return {"seam_edges": len(edges), "band_px": band}
@@ -489,6 +494,59 @@ def seam_band(ws, tiles, imgs, S, rounds=2, depths=(1.0, 2.5, 4.0), lateral=(-1.
                 img = imgs[t]
                 img[cov] = np.clip(img[cov] + Cs[cov], 0, 1)
     return {"seam_edges": len(G), "band_px": round(band, 1), "full_px": full, "rounds": log}
+
+
+def subd_seams(ws, tiles, imgs, S):
+    """The texel seam pass again, on the UV layout of the subdivided deliverable.
+
+    The deliverable is exported at a subdivision level. Its UV seams follow the subdivided
+    UV layout, which in tight places (finger webs, the inner eye corners) curves a few
+    texels away from the cage's straight UV edges, so a step levelled beside the cage edge
+    can sit right on the subdivided seam (clean.py samples 1-4 texels either side of it).
+    seam_subd_glb is a GLB of the base at the deliverable's level (any pose: only its UVs
+    and welds are read). Subdivision moves UVs by topology alone, so the untouched base's
+    export serves every character built on it. Returns the report and, per tile, the
+    subdivided layout's coverage (the gutter padding must keep it)."""
+    path = Path(ws.param("seam_subd_glb"))
+    if not path.is_file():
+        raise SystemExit(f"seam_subd_glb: {path} not found")
+    g = mk.GLB(str(path))
+    _, mats = glb.prim_names(g)
+    grp, _ = mk.welded(g.P, g.F)
+    names = [tl["mat"][:-3] if tl["mat"].endswith("_cm") else tl["mat"] for tl in tiles]
+    sub, owner = [], []
+    for k, m in enumerate(mats):
+        ti = next((i for i, n in enumerate(names) if m == n or m.startswith(n + "_") or m.startswith(n + ".")), None)
+        if ti is None:
+            continue
+        if ti in owner:
+            raise SystemExit(f"seam_subd_glb: more than one primitive with material {names[ti]}")
+        rows = glb.rows_of(g, k)
+        pr = g.prims[k]
+        Fl = g.F[pr["f0"]:pr["f0"] + pr["nf"]] - pr["v0"]
+        UV = g.UV[rows].copy()
+        UV[:, 0] -= np.floor(np.median(UV[:, 0]))
+        pix, _, _ = glb.rasterize(UV, Fl, S)
+        sub.append({"UV": UV, "Fl": Fl, "wid": grp[rows], "pix": pix.astype(np.int64), "mat": m})
+        owner.append(ti)
+    missing = [names[i] for i in range(len(tiles)) if i not in owner]
+    if missing:
+        raise SystemExit(f"seam_subd_glb: no primitive for {missing} (is it the same base?)")
+    # the subdivided islands reach a texel or two past the cage's: pad first, so the seam
+    # samples there read the island's colour, not the empty gutter
+    for i in owner:
+        c = np.zeros(S * S, bool)
+        c[tiles[i]["pix"]] = True
+        imgs[i][:] = pad_gutters(imgs[i], c.reshape(S, S))
+    rep = seam_band(ws, sub, [imgs[i] for i in owner], S, rounds=int(ws.param("seam_subd_rounds")),
+                    band_px=float(ws.param("seam_subd_band_px")))
+    rep["glb"] = str(path)
+    cov = {}
+    for tl, i in zip(sub, owner):
+        c = np.zeros(S * S, bool)
+        c[tl["pix"]] = True
+        cov[i] = c.reshape(S, S)
+    return rep, cov
 
 
 def blur_values(tl, vals, S, sigma):
@@ -677,20 +735,33 @@ def run(ws):
                                                       "covered": round(float((tl["covered_by"] != 255).mean()), 3),
                                                       "miss": round(float((~tl["inwin"]).mean()), 3)}
 
+    # ---- graft: the base's own skin where the projection fails close up
+    if ws.param("graft_parts"):
+        reg = regions.load(ws.output("regions"))
+        report["graft"] = graft.apply(ws, base, reg, tiles, imgs, S, accumulate, interp)
+        print("  graft", json.dumps(report["graft"]["tiles"]), flush=True)
+
     # ---- seams and gutters
+    sub_cov = {}
     if ws.param("seam_level"):
         report["seams"] = seam_level(ws, tiles, imgs, X, S)
         print("  seams", json.dumps(report["seams"]), flush=True)
         report["seam_band"] = seam_band(ws, tiles, imgs, S)
         print("  seam band", json.dumps(report["seam_band"]), flush=True)
+        if ws.param("seam_subd_glb"):
+            report["seam_subd"], sub_cov = subd_seams(ws, tiles, imgs, S)
+            print("  seam subd", json.dumps(report["seam_subd"]), flush=True)
     G = mk.GLB(str(ws.output("naked_geometry")))
     _, gmats = glb.prim_names(G)
     tex_dir = ws.p("textures", "x").parent
     q = int(ws.param("jpeg_quality"))
-    for tl, img, m in zip(tiles, imgs, masks):
+    for ti, (tl, img, m) in enumerate(zip(tiles, imgs, masks)):
         covered = np.zeros(S * S, bool)
         covered[tl["pix"]] = True
-        out = pad_gutters(img, covered.reshape(S, S))
+        covered = covered.reshape(S, S)
+        if ti in sub_cov:
+            covered |= sub_cov[ti]
+        out = pad_gutters(img, covered)
         u8 = np.clip(np.rint(srgb(out)), 0, 255).astype(np.uint8)
         name = tl["mat"][:-3] if tl["mat"].endswith("_cm") else tl["mat"]
         Image.fromarray(u8).save(tex_dir / f"{name}_Diffuse.png", compress_level=4)

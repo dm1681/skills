@@ -16,7 +16,7 @@ for the numpy helpers (`uv run SCRIPT`). `cc5run.py` needs only the standard lib
 | `steps/*.py` | CC5 | Step templates; each docstring lists its `ARGS` and `RESULT` (`pose_reference` records a pose as skin rotations) |
 | `usd_to_glb.py`, `fbx_check.py` | Blender | Posed USD to GLB; FBX checks |
 | `silhouette_target.py` | uv | Front and side silhouette masks of the source model, for the `fit_body` step |
-| `make_target.py`, `transplant_key.py`, `correct_target.py`, `tint_iris.py` | uv | Offline helpers (see their docstrings) |
+| `make_target.py`, `resolve_contacts.py`, `transplant_key.py`, `correct_target.py`, `tint_iris.py` | uv | Offline helpers (see their docstrings) |
 | `cc5mesh.py` | uv | Shared OBJ/GLB reading, matching, rigid-part code |
 | `selftest.py` | uv | Offline tests with known answers |
 
@@ -54,11 +54,17 @@ JSON with `status`, the log tail and the step's `RESULT`. Use absolute paths eve
      WRAPPED.glb below is `WS/handoff/wrapped_posed.glb`: the wrap in POSED.glb's own
      world and units. The wrap's `out/naked*.glb` are in the source's world and do not fit
    - `uv run make_target.py --bind BIND.obj --posed POSED.glb --wrapped WRAPPED.glb --out TARGET.obj --report R.json`
-   - `uv run transplant_key.py KEYED.obj TARGET.obj TARGET_K.obj --bind BIND.obj`
+   - `uv run resolve_contacts.py --ref BIND.obj --obj TARGET.obj --out TARGET_R.obj --report RC.json`
+     separates skin the wrap pressed through skin in the bind pose (inner thighs and glute
+     cleft, neighbouring toes; `--pairs lips` is opt-in). On a bodybuilder it moved 1215
+     cage vertices (max 14 mm) and clean.py's poke-through FAILs (thighs 20 mm, glute cleft
+     3.5 mm, toes 1-2 mm) became contact under 1 mm. Use TARGET_R.obj as TARGET below
+   - `uv run transplant_key.py KEYED.obj TARGET_R.obj TARGET_K.obj --bind BIND.obj`
    - `uv run tint_iris.py --obj BIND.obj --color "#rrggbb" --out IRIS_DIR --json IRIS.json`
      (the colour: `iris_srgb` in the wrap's `handoff/handoff.json`)
 
-   Done when TARGET_K.obj and TARGET_K.ObjKey exist, make_target's report shows every vertex
+   Done when TARGET_K.obj and TARGET_K.ObjKey exist, every pair in RC.json ends at
+   `max_depth_mm` 0, make_target's report shows every vertex
    matched except the eye occlusion and tear line, `unit_scale_obj_per_glb` near 100, one
    `eyes` entry per eye, and `extremities` with a scale and rotation per hand and foot (a
    bodybuilder's: 1.18 and 11 deg for the hands, 1.16 and 5 deg for the feet).
@@ -126,6 +132,14 @@ JSON with `status`, the log tail and the step's `RESULT`. Use absolute paths eve
    another base), clean.py records why and judges the self-intersections as it does
    without `--base`. On 2026-10-26 a cold start took 61 s, and the export took 77 s
    (LoadFile 25 s, ExportFbxFile 46.5 s).
+   The same export serves the bake twice. `clean.py run` on it (a control run, e.g.
+   `--out RUN/cc5/base_neutral_m_sd2/clean_control`) writes `neutral_m_sd2_rest.glb`: give
+   that to the wrap as `seam_subd_glb`, so the bake also levels colour across the level-2
+   UV seams (subdivided UVs depend only on the topology, so the base's file gives the same
+   layout as the character's). Its `neutral_m_sd2.fbm/` holds the base's own
+   `Std_Skin_*_Diffuse.png`, the wrap's `graft_textures`. The control run is also worth
+   reading: the untouched Neutral_M fails 13 hard checks of clean.py (knuckle creases,
+   inner-eye seams, texel magnification, baked lighting).
    A bodybuilder test character (Neutral_M): the wrap's own composite scored silhouette IoU 0.933
    and tier-1 DreamSim 0.129; the round trip went from 0.887 / 0.127 (legacy keys, one
    correction, level 1) to 0.914 / 0.129 (skin-rotation pose, no correction, similarity
@@ -225,6 +239,11 @@ JSON with `status`, the log tail and the step's `RESULT`. Use absolute paths eve
 - **FBX crashes.** Scripted FBX exports have crashed CC5 2-15 s after returning (the file was
   complete); none of nine did on 2026-10-24. The grace watch and auto-restart cover it; put the
   FBX last in a session.
+- **FBX export to a long path crashes.** On 2026-10-26 `export_fbx_unity` crashed CC5 twice
+  writing into a run folder deep in a git worktree (`.../.claude/worktrees/<name>/Tools/
+  measure/out/build/<char>/<run>/cc5/...`); the same export to a short scratch folder worked.
+  OBJ and USD exports to the long path were fine. Export the FBX (and its `.fbm` texture
+  folder) to a short path and copy it into the run folder.
 - **Step scripts share one namespace with `cc5lib.py`.** A module-level name in a step
   replaces the helper of that name for the whole script: a step's own `VIEWS` dict broke
   `render()` (`TypeError: can only concatenate str`). Give step globals distinct names.
@@ -240,8 +259,11 @@ JSON with `status`, the log tail and the step's `RESULT`. Use absolute paths eve
   (119 and 136 blendshapes at level 2), which CC5's Unity shaders render as the wet lid
   margin and the corner shadow. Anything without those shaders draws them wrong: Blender's
   FBX import shows opaque white lids (`preview.py` and `fbx_check.py` hide them from their
-  renders), the glTF studio look faint light arcs. CC5 refits them to the morphed eyes
-  itself: they do not take the target's positions.
+  renders), the glTF studio look faint light arcs. A morph slider does not move them:
+  on a bodybuilder whose morph changed the face, they exported 8-12 mm off the skin
+  (untouched base: 1-2 mm), and no refit call was found. After a morph that changes the
+  eyes or brows, measure their distance to the skin and, when they float, export with
+  `"eye_overlays": false` (or hide both meshes in the engine).
 - **Self-intersections in the base.** The user decided (2026-10-26) that skin contacts
   the untouched base already has are design, so run clean.py with `--base` (step 6). What
   the base has depends on the level. Neutral_M's level-0 bind OBJ had 624 piercing skin

@@ -110,6 +110,26 @@ base and body type:
   running along the inner-leg seam: a test character's naked wrap failed clean.py's seam rule with
   68 mm (51 mm above delta-E 10); after the texel pass 0 mm, and 23 mm above delta-E 5
   on the level-2 FBX (was 144 mm).
+- **Graft of the base's own skin** (`graft_parts`). Some parts of a projection fail
+  close up however clean the bake is: the base's hands and feet are rigid parts whose
+  fingers and toes never line up with the target's painted gaps and wrist creases, the
+  target paints smoky lids and nostril shading, and the projection never reaches the
+  armpits or the finger and toe webs. Just before seam levelling, those parts take the
+  untouched base's diffuse instead (`graft_textures`, else the base GLB's own), with
+  its gutters padded first, its fine painted detail softened to `graft_detail`, and
+  per part a colour gain in linear light that matches the band round the part, blended
+  over a smooth weight measured on the base's topology. Brow paint above the eyes
+  stays. On a bodybuilder it removed painted finger and toe gaps, a lid band, a
+  nostril spot and an armpit seam; `legs_back` replaced a dot lattice the generator
+  had painted on one calf. The seam levelling then matches the graft's borders like
+  any other colour.
+- **Seams of the subdivided deliverable** (`seam_subd_glb`). The texel seam pass
+  above works on the level-0 cage. The level-2 FBX's UV seams curve a few texels away
+  from the cage's straight edges at the finger webs and inner eye corners, so a step
+  levelled beside the cage edge can sit on the subdivided seam, where clean.py
+  samples. With `seam_subd_glb` set, the texel pass runs again on that GLB's UV
+  layout. On the bodybuilder this took the seam FAILs at the finger webs and inner
+  eye corners to 0 mm over the line.
 - **Iris.** The iris colour is sampled inside MediaPipe's iris circle on the
   reference art, falling back to the target's painted iris. It tints the base's
   iris textures and is written to `wrap.json` (`derived.iris`) and
@@ -130,6 +150,8 @@ re-run from the named step.
 | `chest_stiff`, `presmooth`, `fair_region=chest` | Bras: the cups and gore shape the chest; very large bust morphs leave folds. A bikini elf used 4 / 40 / chest | `previews/sheet.png` torso; `fit_overlay.png` | `fit0` |
 | `foot_region` | The target has raised heels or shoes: `90` stiffens only the toes | Feet in `sheet.png` and the gate silhouette | `align` |
 | `face_paint` | `remove` (default) drops painted streaks in the face. Use `keep` when the art has face markings that should stay | `sheet.png` head views; tier-1 face score | `bake` |
+| `graft_parts` | Add `legs_back` when the generator invented detail on the backs of the legs (the art shows only the front); drop a part whose projected colour is right and the base's skin is not (a painted design, a scar) | `previews/mask_*.png`, the clean check's texture crops | `bake` |
+| `seam_subd_glb` | Set for the clean-base route: the untouched base's level-2 `_rest.glb` (see `../cc5/README.md`) | clean.py `uv_seams` on the FBX | `bake` |
 | `iris` | Override the sampled colour: `[r, g, b]` sRGB | Head views | `bake` |
 | `dark_drop`, `dark_reach_mm`, `paint_chroma` | Real shading or colour being removed (too low or too wide), or ghosts left (too high) | `mask_*.png`: magenta = removed paint or shadow, blue = covered, orange = nothing hit, green = projected | `bake` |
 
@@ -361,6 +383,16 @@ prints the current values. Distances are rig-frame metres or millimetres on a
 | `detail_clip` | `0.06` | Grain amplitude limit (log luminance). |
 | `seam_level` | `true` | Match colour across UV seams and UDIM tile borders. |
 | `seam_band_px` | `24.0` | Texel-level seam match: along every welded UV seam and tile border, the colour step measured 1-4 texels inside each side is split between the sides at every texel of the edge, fully up to 4 texels in and fading out over this many (px at tex_size); 0 = vertex-level levelling only. |
+| `seam_subd_glb` | `null` | GLB of the untouched base at the deliverable's subdivision level (the `_rest.glb` that clean.py writes for the untouched base's level-2 export): the texel seam match runs again on its UV seams, which curve away from the cage's at finger webs and inner eye corners. Subdivided UVs depend on topology only, so one export serves every character on that base. None = off. |
+| `seam_subd_band_px` | `24.0` | seam_band_px of the subdivided seam pass. |
+| `seam_subd_rounds` | `3` | Rounds of the subdivided seam pass. |
+| `graft_parts` | `["hands", "feet", "eyes", "nose", "temples", "unseen"]` | Parts that take the base's own skin, tone-matched, instead of the projection (before the seam pass): hands, feet (rigid base parts: painted finger and toe gaps never line up), eyes (lids and sockets; brow paint stays), nose (lower nose, nostrils), temples (side of the head, ears), unseen (skin the projection missed below the head: armpits, finger and toe webs), legs_back (backs of the legs, for invented detail there). [] = off. |
+| `graft_textures` | `null` | Folder with the untouched base's <tile>_Diffuse.png; None = the base GLB's own base-colour textures. |
+| `graft_detail` | `0.25` | Share of the base texture's fine detail kept in the graft (its painted knuckle and lid creases have no geometry under them). |
+| `graft_detail_sigma_px` | `12.0` | Radius (px at 4096) separating the graft's fine detail from its colour. |
+| `graft_brow_dark` | `0.35` | eyes: texels darker than this share of the skin round the eye, above it, are brow paint and keep the projection. |
+| `graft_unseen_rounds` | `6` | unseen: neighbour-averaging rounds of the missed share (so both sides of a UV seam take the same weight). |
+| `graft_legs_back_deg` | `[100.0, 135.0]` | legs_back: full graft within the first angle from straight back, none beyond the second (deg). |
 | `iris` | `"auto"` | Iris colour: 'auto' (reference art, else the target's painted iris) or [r, g, b] sRGB. |
 | `jpeg_quality` | `95` | JPEG quality of the textures embedded in the GLB (PNG copies are written for the round trip). |
 
