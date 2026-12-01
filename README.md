@@ -621,7 +621,8 @@ The marker (`~/.dm1681-skills-profile`) makes every later install on that
 machine work-safe, with no flag to remember:
 
 - personal skills (`install.PERSONAL_SKILLS`: `character-measurement`,
-  `cloudflare-artifacts`, `olympus-report-progress`, `wow-addon-dev`) are
+  `cloudflare-artifacts`, `council`, `olympus-report-progress`,
+  `wow-addon-dev`) are
   skipped by a default install
   and refused when named, from the installer, the dashboard and `skills`;
   the dashboard and guided wizard hide them (and the global instructions) and

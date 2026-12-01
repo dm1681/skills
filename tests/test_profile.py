@@ -51,6 +51,10 @@ class WorkProfileTests(unittest.TestCase):
         self.assertTrue(install.PERSONAL_SKILLS)
         self.assertLessEqual(install.PERSONAL_SKILLS, set(install.available_skills()))
 
+    def test_council_is_personal(self) -> None:
+        # It drives personal Codex, Claude and Gemini subscriptions.
+        self.assertIn("council", install.PERSONAL_SKILLS)
+
     def test_unmarked_machine_is_unrestricted(self) -> None:
         self.run_installer("--non-interactive", "--agent", "codex", "--skill", PERSONAL)
         self.assertTrue(self.installed(PERSONAL))

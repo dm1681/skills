@@ -23,7 +23,8 @@ All notable changes to this repository are documented here. Versions follow
   A seat cannot convene a council of its own. No seat runs inside the
   repository it reviews: each starts in an empty temp folder and is granted
   the repository for reading, so a repository's own settings, hooks, MCP
-  servers and folder trust never load.
+  servers and folder trust never load. It is a personal skill: the work
+  profile skips it by default and refuses it when named.
 
 - `--agent gemini` and `--agent antigravity`, both installing into the shared
   `.agents/skills` roots where Codex, Cursor and Copilot do. Gemini CLI reads
