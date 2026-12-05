@@ -40,3 +40,12 @@ that folder's `.agents/` MCP servers and hooks. Its own sandbox does not stop
 a write outside the workspace, so the permission rules are what keep the
 seat read-only. `agy` saves each seat's conversation in its own history, as
 it does for any session; the user's settings are never written.
+
+## Images
+
+Given an image, `agy` tends to reach for Python (PIL) to crop or zoom it.
+That command is denied, and the seat sometimes ends its turn there with no
+answer ("the seat stopped after the council denied it: command", seen
+2026-12-05 on render reviews). The preamble now tells every seat to open
+images with its file-reading tool and to run no code on them; `read_file`
+shows `agy` the image as it is.

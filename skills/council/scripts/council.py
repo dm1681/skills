@@ -60,6 +60,9 @@ acting.
 - Work read-only. The repository under discussion is at {repo}; you may
   read its files to check a claim. Change nothing, run nothing that writes,
   and convene no council or subagent of your own.
+- Open image files with your file-reading tool and judge them by eye. Run no
+  code on them (no Python or image tools): some seats may run only ls, grep,
+  cat, head, tail and wc, and a refused command can end the seat's turn.
 - Answer from your own judgement. Where the brief states a belief or a
   preferred option, test it rather than adopt it. Disagreement is useful.
 - Say which statements you checked against the code or the docs and which
