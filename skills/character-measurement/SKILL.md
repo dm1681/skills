@@ -1,7 +1,7 @@
 ---
 name: character-measurement
 description: Measure a 3D character against its reference art and gate each pipeline stage on scores instead of eyeballing - silhouette, proportions, face likeness at full-body and head scale, colour, and before/after regressions, with evidence recorded per run. Use when building or improving a 3D character from reference images, judging whether a render matches its reference, checking a cleanup, texture or rig pass for regressions, or dispatching specialist agents (shape, face, colour, texture, materials, hair, rig, lighting, scene) on a character asset.
-version: 0.3.0
+version: 0.6.0
 ---
 
 # Character measurement
@@ -46,7 +46,10 @@ what the gates judge; the reference art is what they are judged against.
    `FAIL` or `LOOKALIKE`, not `PENDING_MANUAL`.
 5. **Act on the verdict** using `summary.json` -> `next`, which applies the
    escalation rules mechanically. To improve the asset, dispatch specialists per
-   [references/specialists.md](references/specialists.md).
+   [references/specialists.md](references/specialists.md). To move one region
+   of the mesh toward the references (a `LOOKALIKE` face, a silhouette short of
+   tolerance) without remeshing, use `scripts/fit.py` per
+   [references/fitting.md](references/fitting.md), then gate its output.
 6. **Report** the verdict, the stage folder, the face tier of each face score, and
    which gates stayed `REPORT` and why.
 
@@ -84,7 +87,23 @@ inline metadata. Every command prints one JSON object to stdout.
 | `measure.py` | `compare` (face tiers 1 and 4), `diff` (LPIPS heatmap), `calibrate` (face). |
 | `silhouette.py` | `matte`, `landmarks`, `compare` (IoU, boundary, proportions), `calibrate` (shape fail lines). |
 | `color.py` | Per-region colour difference (report-only). |
-| `tripo.py` | Generate a mesh through the Tripo API (image or multiview input) with its provenance; key from `TRIPO_API_KEY`. Spends credits. |
+| `tripo.py` | Drive the Tripo API with provenance beside every result: generate a mesh (image or multiview input), edit images (image-to-image, image-to-multiview, edit-multiview), run mesh operations (texture, segment, complete, import), and rig and animate a model (rig-check, rig, retarget with presets such as idle); `--ledger` logs credits per call. Key from `TRIPO_API_KEY`. Spends credits. |
+| `sweep.py` | Shape work: one parameterised edit, many variants per call; render-free checks, gate-camera region crops, visible back faces and a paired face screen, then one contact sheet. |
+| `check.py` | Render-free pass lines for an edit against its base (moves outside the region, new flips, slivers, creases, holes, self-intersections, target distance). |
+| `face_screen.py` | Seconds-scale stand-in for the gate's face check: footprint test, then paired tier-1 scores. |
+| `patch.py` | Topology repair under the patch contract: `select` declares the faces, `fill` rebuilds them (height field or 3D fill, own UV island and textures) with every byte outside identical, `sweep` renders and ranks fill variants, `masks` writes the gate's target masks, `stitch` joins a separately generated part onto the character at seam planes. |
+| `selftest_patch.py` | Synthetic end-to-end check of `patch.py` and the patch contract. |
+| `fit.py` | `run`, `region`, `selftest`, `setup`, `convert`: deform a region of a GLB toward the references by differentiable rendering (DRTK, MIT), through the gate's cameras. Topology, UVs and textures stay byte-identical. |
+| `clean.py` | `run`, `selftest`: is the character clean at close range? Holes, cracks, faceting, normals, self-intersections, blobs, seams, mip bleed, baked lighting, JPEG blocking, texel density, PBR values, and screen detectors (spurious edges, foreign colour, streaks, back faces) on locked 6 px/mm close-ups; located findings, studio/flat/clay crops and a reviewer list. `--prev` reports removed, persisting and new findings. Takes GLB, or FBX/OBJ/.blend through `model_to_glb.py`. |
+| `model_to_glb.py` | Inside Blender: any model Blender imports, written as a static rest-pose GLB with its materials (clean.py calls it for non-GLB input). |
+
+To judge cleanliness (not likeness) before handing a character over, run `clean.py` per
+[references/clean.md](references/clean.md).
+
+For shape work between gates, spend one turn per idea, not per attempt: see
+[references/sweeps.md](references/sweeps.md). For flaps, folds, shards, blobs and
+holes, which vertex moves cannot remove, see
+[references/patches.md](references/patches.md).
 
 Shots, views, the pose caveat and Blender setup:
 [references/rendering.md](references/rendering.md). Evidence layout and JSON

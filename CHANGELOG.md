@@ -47,6 +47,42 @@ All notable changes to this repository are documented here. Versions follow
   pointer to the skill. A machine that installs the global instructions should
   install this skill too.
 
+- `character-builder`: `scripts/wrap/` is the mesh side of the clean-base route:
+  it wraps a rig-ready base onto a generated model, with regions taken from the
+  base's own topology, heuristic target labels, landmark pairs from MediaPipe,
+  and a clean texture bake (iris colour from the reference art, skin under
+  garments and hair filled from neighbouring skin, face paint and shadow bleed
+  masked out, ambient-occlusion de-lighting, seamless tile borders). It ran on
+  two very different characters without parameter changes.
+- `character-measurement`: `clean.py` checks that a character is clean at close
+  range: holes, cracks, faceting, normals, self-intersections, blobs, tile and
+  UV seams, padding bleed, baked lighting, JPEG blocking, texel density and
+  materials, plus screen detectors on locked close-up renders (spurious painted
+  edges, foreign colour, streaks). Thresholds are physical at a stated viewing
+  scale; `selftest` injects synthetic defects. Findings that need judgement go
+  to a reviewer agent with the rubric in `references/clean.md`; `--prev`
+  reports removed, persisting and new findings.
+- `character-builder`: `scripts/cc5/` drives Character Creator 5 unattended (a
+  launcher through an interactive scheduled task, a memory watchdog, the
+  recovery prompt, relaunch between export and shaping sessions) and runs the
+  CC5 side of the clean-base route: base export with key, morph import, iris
+  colour, neutral skin normals, posed readback and a level-1 Unity FBX with
+  bone scale reset.
+- New `character-builder` skill (personal): builds a 3D character from
+  reference art without supervision. It writes a brief from the project's
+  defaults instead of asking, chooses a route by deliverable, generates,
+  measures with `character-measurement`, improves the largest gap first, rigs
+  and animates, and stops only at `DONE`, `STOPPED` or `WAITING`, so a `/goal`
+  ends cleanly. `report.py` writes milestone sheets and `status.md`;
+  `preview.py` renders animation frames and a turntable in Blender and checks
+  that the animation moves and the bones map to a humanoid.
+  `fix_rig_materials.py` repairs Tripo's rig output, which puts the colour map
+  in the normal-map slot and drops metallic-roughness; `export_fbx.py` writes
+  the engine FBX from the repaired GLB.
+- `character-measurement` 0.6.0: `tripo.py rig-check`, `rig` and `retarget`
+  (Tripo V3 auto-rig and animation presets, Unity skeleton by default); the
+  2008 hint says an identical resubmission sometimes passes. Merges the
+  shape-edit harness, the patch contract and `fit.py` into one version.
 - New `character-measurement` skill (personal): gates each stage of a 3D
   character (generated, cleanup, texture, rig) against its reference art.
   `gate.py` renders locked shots through Blender (camera solved onto the
@@ -63,6 +99,45 @@ All notable changes to this repository are documented here. Versions follow
   through the Tripo API (V3, image or multiview input), downloads them before
   their URLs expire, and records provenance (input hashes, parameters, seeds,
   credits); `gate.py run --front-axis` covers its X-forward exports.
+  A shape-edit harness cuts the agent's inner loop from minutes to seconds:
+  - `check.py`: render-free, differential pass lines.
+  - `blender_server.py`: a resident Blender with gate-camera renders and
+    visibility queries.
+  - `face_screen.py`: a footprint test plus a paired tier-1 score. It matched
+    the full gate on a real pair: 0.1241 vs 0.1242.
+  - `sweep.py`: one parameterised edit, many variants, one contact sheet.
+  The gate also reuses the previous stage's head framing, so a face edit no
+  longer moves the head cameras, and full-body back renders no longer
+  overwrite the front camera's sidecar.
+  A patch contract handles topology repair (`patch.py`, `patchkit.py`):
+  - `select` declares the faces to rebuild with a recipe (chart regions, the
+    gate cameras' visible back faces, floods, height, colour and thickness
+    filters) and reports whether the rim projects cleanly.
+  - `fill` deletes them and rebuilds the region as a height field over a
+    cylinder or plane, or as a 3D hole fill. It fairs the fill with the kept
+    one-ring, optionally pulls it onto a target surface, and re-bakes texture
+    into its own primitive and material.
+  - `sweep` ranks fill variants with gate-camera crops and the face screen.
+  - Outside the patch every byte stays identical. `check.py --patch` verifies
+    this, judging openings, creases and slivers on the position-welded mesh.
+  - On a real character it removed two temple shards: visible back-face pixels
+    fell from 3,305 to 868, the face screen held, and the contract passed.
+  - `stitch` joins a separately generated part (a torso, an arm) onto the
+    character at seam planes. It cuts the part exactly, removes the replaced
+    region with a smoothed rim, and bridges the rims with faired, texture-blended
+    bands.
+
+
+- `character-measurement`: `fit.py` deforms one region of a textured GLB
+  toward the reference art by differentiable rendering, through the gate's own
+  cameras. It uses DRTK (MIT, built into the script's environment on first use)
+  by default, with nvdiffrast as a research-only comparison. Large Steps keeps
+  the vertices outside the region fixed in the solve. The losses are
+  silhouette, mesh-anchored keypoints and optional DAViD normals, balanced per
+  term, with a fold guard. Topology, UVs, indices and textures stay
+  byte-identical, and a byte audit proves it. One view is held out, and the
+  log hands the gate its regression command. `references/fitting.md` covers
+  use, licences and measured limits.
 
 - `--rea` and a dashboard row for [REA](https://github.com/morluto/rea), an
   external tool. It runs REA's own setup (`npx -y rea-agents@6.4.0 setup`),

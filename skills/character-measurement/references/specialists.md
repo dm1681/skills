@@ -15,6 +15,12 @@ fails, and re-gates after each one.
 - **Leaves the yardstick alone.** The shot (`render` block, `front_axis`, mattes),
   the references, the calibration files and the tolerances belong to the
   orchestrator and the user.
+- **Edits under a contract.** A mesh edit is either vertex-only (positions and
+  normals move; indices, UVs, images and materials stay byte-identical) or a
+  patch (faces inside a declared patch are rebuilt; every byte outside stays
+  identical). `check.py` verifies either one ([sweeps.md](sweeps.md),
+  [patches.md](patches.md)). A patch goes to the orchestrator with its
+  `PATCH.json`.
 - **Hands back, never self-grades.** It returns the new asset path, the files it
   changed, a target mask per shot it meant to change (white = intended region),
   and what it did not fix. The orchestrator re-gates with `--prev` set to the
@@ -37,6 +43,15 @@ fails, and re-gates after each one.
 | **lighting** | the app's scene lighting and post-processing, never the measurement rig | in-app captures from a fixed camera, before and after | capture `diff`; user review |
 | **scene** | placement, scale and camera framing in the app | in-app captures | capture `diff`; user review |
 | **verifier** | nothing: read-only | all evidence of a claimed `PASS` | tries to refute the pass |
+
+Shape, face, repair and hair specialists work through `scripts/sweep.py`
+([sweeps.md](sweeps.md)), and through `scripts/patch.py sweep` when the defect is
+topology ([patches.md](patches.md)): a flap, fold, shard, blob or hole that vertex
+moves can only hide. Each turn they write one parameterised `edit.py` and
+sweep it over a dozen variants. They read the contact sheet and `report.json`,
+then refine the idea or its parameter ranges. The render-free checks, region
+crops and face screen replace most of the full gate runs a specialist would
+otherwise wait for. The gate still judges the finished pass.
 
 Regeneration (shape, and the face tournament's regenerate candidate) can run
 headless through `scripts/tripo.py`: image-to-model from the full-body reference,

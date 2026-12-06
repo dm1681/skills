@@ -285,13 +285,24 @@ def run(a):
     ref_views = sorted({r["view"] for r in head_refs})
     views = sorted({"front", "q_left", "q_right"} | set(ref_views))
     views += [f"{v}@{s}" for v in ref_views for s in (f"{JITTER_DEG:g}", f"-{JITTER_DEG:g}")]
-    hz = None
-    if lm and lm["keypoints"]["chin"][2] >= silhouette.MIN_SCORE:
+    hz, hp = None, None
+    prev_head = Path(a.prev) / "renders" / "r_head.json" if a.prev else None
+    if prev_head and prev_head.exists():
+        # Reuse the previous stage's head framing: re-deriving it from this mesh's
+        # chin would move the camera after any face edit, and every regression
+        # heatmap would then light up from the camera move, not the edit.
+        pj = json.loads(prev_head.read_text())
+        hz = f"{pj['head_z']['top']},{pj['head_z']['chin']}"
+        pivots = [v.get("pivot_xy") for v in pj.get("views", {}).values() if v.get("pivot_xy")]
+        hp = f"{pivots[0][0]},{pivots[0][1]}" if pivots else None
+        notes.append(f"head framing reused from {prev_head}")
+    elif lm and lm["keypoints"]["chin"][2] >= silhouette.MIN_SCORE:
         hz = f"1.0,{(bot - lm['keypoints']['chin'][1]) / (bot - top):.4f}"
     else:
         notes.append("no chin keypoint on the full-body render: head framing used the 7.5-heads default")
     blender(bl, [a.mesh, str(d / "renders"), "--mode", "head", "--views", ",".join(views), "--res", "1024x1024",
-                 *(["--head-z", hz] if hz else []), *common], d / "renders" / "blender_head.log")
+                 *(["--head-z", hz] if hz else []), *(["--head-pivot", hp] if hp else []), *common],
+            d / "renders" / "blender_head.log")
 
     # 5. Face tier 4 (real head sheet) and tier 3 (approved derived reference).
     for ref in head_refs:
