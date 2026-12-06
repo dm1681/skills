@@ -7,6 +7,11 @@ All notable changes to this repository are documented here. Versions follow
 
 ### Added
 
+- Global instructions gain a "Model routing" section: which work earns the
+  strongest model (design, root-cause debugging, independent review,
+  open-ended work), which stays on the default, how a session flags a
+  Fable-candidate step before starting it, and tagging plan steps by model.
+
 - New `council` skill: an agent writes one self-contained brief and
   `scripts/council.py` puts it to Codex (`gpt-6.2-astra`, `xhigh`, falling
   back to `gpt-6-astra` only when the server refuses the model), Claude

@@ -102,6 +102,33 @@ verification, synthesis, root-cause analysis) get the strong model and
 the phase entry) and state the tiering in the summary so it can be overridden
 before the run.
 
+## Model routing
+
+The strongest model (Fable) has a limited allocation. Spend it where a wrong
+answer is costly or the problem is open-ended, and keep routine work on the
+default model.
+
+- **Fable:** design and architecture decisions; planning work that spans
+  sessions; root-cause debugging after one failed fix or with no clean
+  repro; independent review (security, correctness of a large diff, a second
+  opinion on a plan); ambiguous or long-horizon work where the model must
+  decide what to do as well as do it; dense reading such as reverse
+  engineering or research synthesis.
+- **Default model:** edits from a clear spec (renames, boilerplate, small
+  features), running tests, scaffolding, glue scripts.
+- **Small model at `low`:** search, listing and extraction sweeps.
+
+When a step matches the Fable list and the session is not already on Fable,
+say so in one line before starting it: "this step is a Fable candidate", and
+the reason. Do not switch models or start a session without the owner's yes.
+Where a step is delegated to a subagent, set its `model` to match, as
+"Workflows" says. A forked subagent inherits the parent's model, so use a
+fresh one when it needs a different model.
+
+When you write a plan of three or more steps, tag each step `[fable]` or
+`[default]` so the owner can see where the allocation goes. At the start of a
+project, ask once which steps are decision-heavy or high-risk.
+
 ## Parallel work
 
 Run independent steps at the same time. Two steps are independent when
