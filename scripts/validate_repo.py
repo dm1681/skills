@@ -23,6 +23,11 @@ NAME = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 sys.path.insert(0, str(ROOT))
 import install  # noqa: E402
 
+# Imported from beside this file, not from ROOT: tests point ROOT at a staged
+# tree that carries no scripts/ of its own.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import build_marketplace  # noqa: E402
+
 VENDORED_SKILL_NAMES = frozenset(entry.skill for entry in install.VENDORED_SKILLS)
 
 
@@ -295,6 +300,10 @@ def validate() -> list[str]:
                     errors.append(f"invalid Python in {path.relative_to(ROOT)}: {exc}")
 
     errors.extend(bump_errors(ROOT, skills, VENDORED_SKILL_NAMES))
+
+    # claude.ai installs from the committed marketplace manifest, so a skill
+    # added, bumped or made personal must regenerate it in the same commit.
+    errors.extend(build_marketplace.check(ROOT))
 
     for path in (ROOT / "install.py", ROOT / "scripts" / "validate_repo.py"):
         try:

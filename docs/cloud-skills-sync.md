@@ -21,19 +21,56 @@ This directory ships two pieces that close that gap:
 The hook is the per-repo route. Two options need **nothing committed to each
 repo** and are usually what you want for "spin up a new repo and forget it":
 
-### Enable skills on claude.ai (zero files, always current)
+### Follow this repo as a claude.ai marketplace (zero files, syncs on push)
 
-Claude Code on the web loads skills you enable on claude.ai into every cloud
-session automatically. Package each skill and upload it once:
+claude.ai can follow a GitHub repository as a plugin marketplace and re-sync
+it when you push to `main`. This repo is one:
+[`.claude-plugin/marketplace.json`](../.claude-plugin/marketplace.json) lists
+every non-personal skill as its own plugin, so you choose skills one at a time
+instead of taking all of them as one bundle.
 
-```sh
-scripts/package-skills.sh          # writes dist/<skill>.zip (SKILL.md at the archive root)
-```
+One-time setup:
 
-Then in claude.ai: **Settings → Capabilities → Skills → "Upload skill"** and drag
-in each `dist/<skill>.zip`. Enabled skills appear in every cloud session with no
-repo files and no setup script, and update when you re-upload. This is the
-lightest path when the skills are yours to enable on your account.
+1. **Settings → Capabilities**: turn on **Cloud code execution and file
+   creation** (skills run there).
+2. **Customize → Plugins → Add → Add marketplace → Add from a repository**,
+   enter `dm1681/skills`, and **Sync**. Leave **Sync automatically** on.
+3. Add each skill you want from the `dm1681-skills` marketplace. A skill added
+   to the repo later appears in the marketplace but still needs this one add.
+
+After that, pushing to `main` is the whole update. To force a sync, use the
+marketplace's **Sync** / **Check for updates** control.
+
+How the manifest stays right:
+
+- It is generated: `uv run python scripts/build_marketplace.py`. Run it after
+  adding, removing or bumping a skill. `scripts/validate_repo.py` (and
+  `tests/test_marketplace.py`) fail while the committed file is stale.
+- Each entry is `"strict": false` with `"skills": ["./"]`: the skill directory
+  is the plugin root, and no `plugin.json` is needed.
+- Each plugin's `version` is the skill's own `version:`, and the release
+  rules already make a changed skill bump it.
+- `install.PERSONAL_SKILLS` are left out. They are tied to the owner's own
+  systems or need local tools a claude.ai sandbox lacks (Blender, the Codex
+  and Gemini CLIs), and leaving them out keeps the work profile's promise on
+  any machine signed in to the account.
+- Plugin names starting `claude-`, `anthropic-` and the like are reserved, so
+  `claude-handoff` ships as plugin `background-handoff`. The skill inside
+  keeps its name.
+- Check the manifest with `claude plugin validate .` before pushing a
+  hand-made change to the generator.
+
+**Claude Code:** do not also add this marketplace to a machine that installs
+these skills with `install.py`. Each skill would then load twice, once as
+`plugin:skill` and once from `~/.claude/skills`. Anthropic documents that an
+*org* marketplace reaches Claude Code sessions signed in to the same account.
+Whether a personal one does was not confirmed when this was written. If it
+does, the same duplication applies.
+
+**Zip upload (fallback).** Skills can still be uploaded one at a time in
+**Settings → Capabilities → Skills → "Upload skill"**. `scripts/package-skills.sh`
+writes `dist/<skill>.zip` (SKILL.md at the archive root). Nothing re-syncs
+these: you re-upload after every change.
 
 ### Cloud environment setup script (zero per-repo files)
 
