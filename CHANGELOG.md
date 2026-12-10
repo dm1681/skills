@@ -7,6 +7,13 @@ All notable changes to this repository are documented here. Versions follow
 
 ### Added
 
+- Global instructions go all in on pstack: in Claude Code, where the account
+  syncs the `pstack` plugin, poteto-mode is the entry point for every
+  non-trivial task and pstack wins every conflict with the global file.
+  "Ask or act" adopts pstack's never-block-on-the-human rule (proceed on
+  reversible work; ask for product direction and irreversible steps), and
+  "Disagreement", "Sketch first" and "Model routing" no longer wait on
+  reversible work.
 - Skills your claude.ai account syncs into Claude Code are no longer also
   copied into `~/.claude/skills`, where they loaded twice. The install prints
   `synced` and backs up and removes a copy it put there earlier; `--status`

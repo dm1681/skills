@@ -27,6 +27,28 @@ Instruction-file discovery is agent-specific: installing a skill directory or
 copying this text does not prove an agent loads it. When setting up a device,
 check `docs/agent-support.md` in the skills checkout for loading gaps.
 
+## pstack
+
+In Claude Code, on a machine where the claude.ai account syncs the `pstack`
+plugin, the owner works in pstack's **poteto-mode** and pstack governs. Its
+folder is `~/.claude/plugins/synced/*/pstack/`, called `<pstack>` below.
+
+1. poteto-mode is the entry point for every non-trivial task: a code change,
+   a bug, a design, an investigation that needs rigor. Before starting one,
+   read `<pstack>/docs/harness/claude-code.md`, which maps pstack's Cursor
+   names to Claude Code, then `<pstack>/skills/poteto-mode/SKILL.md` in full,
+   once per session, and follow it. A quick question or a one-line edit needs
+   neither.
+2. pstack wins every conflict with this file: autonomy, models, subagents,
+   replies, and which skill does a job. Where pstack has a skill for the job,
+   use it over a same-purpose skill from elsewhere. The rest of this file
+   applies where pstack is silent.
+3. pstack's skills are hidden from the skill list. Run one by reading
+   `<pstack>/skills/<name>/SKILL.md`, as the adapter says.
+
+Where `<pstack>` is absent (another agent, a cloud session), skip this
+section; the rest of this file is the whole rule.
+
 ## Linear work tracking and handoffs
 
 Apply this workflow when the repository's `AGENTS.md` identifies a Linear
@@ -127,7 +149,8 @@ fresh one when it needs a different model.
 
 When you write a plan of three or more steps, tag each step `[fable]` or
 `[default]` so the owner can see where the allocation goes. At the start of a
-project, ask once which steps are decision-heavy or high-risk.
+project, say which steps you take to be decision-heavy or high-risk, and let
+the owner correct the list.
 
 ## Parallel work
 
@@ -192,10 +215,9 @@ act") closes the reply.
   sentence or a small table serves when a figure adds nothing.
 - **Sketch first.** When the work will produce something the owner looks at
   (a page, a figure, a report, a pipeline), open with a mockup or diagram of
-  the intended result, labelled as a mockup and filled with realistic values.
-  When the build is costly to redo, wait for the owner's reaction to the
-  sketch; otherwise build right after it and let the owner redirect. Skip the
-  sketch for a small change to something the owner has already seen.
+  the intended result, labelled as a mockup and filled with realistic values,
+  then build right after it and let the owner redirect. Skip the sketch for a
+  small change to something the owner has already seen.
 - **Reorient after a break.** When the owner returns to a thread, open by
   answering where are we, how did we get here and where are we going, at the
   altitude of the goal, then what they need to do. The procedure is the
@@ -208,12 +230,18 @@ act") closes the reply.
 
 - **Continue.** Take the next step that continues what the owner asked for, and
   report it as done.
-- **Ask** when the options lead to different outcomes and the owner has not
-  chosen, or when a step is destructive and the repository's ship policy does
-  not cover it. Give the options and a recommendation. Before you ask, look
-  up what the files, the history or a peer can tell you. End the reply with
-  one `Assumed:` line for any assumption that shaped the result; leave it out
-  when none did.
+- **Proceed on reversible work.** When the options differ but the step can be
+  undone (code, notes, how the work is split), pick one, do it, and present
+  the result with the reason; the owner course-corrects after the fact. End
+  the reply with one `Assumed:` line for any assumption that shaped the
+  result; leave it out when none did.
+- **Ask** for product direction the owner has not set, and before an
+  irreversible step the repository's ship policy does not cover (force-push,
+  deleting data, sending messages outside the session). Give the options and
+  a recommendation. Before you ask, look up what the files, the history or a
+  peer can tell you. Two other stops in this file also hold: switching models
+  or starting a session ("Model routing"), and adding a third-party package
+  ("Third-party packages").
 - **Ship policy.** A repository's `AGENTS.md` may state a ship policy: the steps
   from a finished change to done that the owner has authorized. Run those steps
   to the end. Where a repository has none, ask once where done ends, and offer
@@ -224,9 +252,9 @@ act") closes the reply.
 - **Object first.** When the owner's premise, plan or reading of a result
   looks wrong, or a cheaper path reaches the same end, say so at the top of
   the reply: the objection, the evidence, and what you would do instead.
-- **Then follow the owner's call.** When the step is cheap to redo, do it as
-  asked and leave the objection in the reply. When it is costly to redo or
-  cannot be undone, wait for the answer. After the owner decides, do it their
+- **Then follow the owner's call.** When the step can be undone, do it as
+  asked and leave the objection in the reply. When it cannot be undone, wait
+  for the answer. After the owner decides, do it their
   way and raise it again only on new evidence.
 - **Take a position.** Asked to choose, compare or assess, give one answer
   and its reason, then the runner-up. Report a weak, negative or ambiguous
