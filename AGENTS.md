@@ -123,6 +123,14 @@ Cutting a release stays with the owner.
   undeclared one is reported, since the manifest is a floor for what every
   machine has and not a warrant to delete what someone installed on one of
   them deliberately. See [`docs/plugin-sync.md`](docs/plugin-sync.md).
+- **A skill the claude.ai account syncs is never copied into
+  `~/.claude/skills`.** `install_one` asks `synced_from_account` first, so
+  every install path inherits it; `root_status` reports it as `synced` and a
+  leftover copy as `duplicate`. Only the user's own Claude root is affected,
+  which is also what keeps a test's staged `--home` from being answered with
+  the developer's real account. The marketplace manifest is generated from
+  the same `PLUGIN_NAMES` the detection reads, so a renamed plugin cannot be
+  published under one name and looked up under another.
 - **The work profile is a one-way switch.** `install.PERSONAL_SKILLS` is the
   only list of personal skills, and `ExternalTool.personal` (collected into
   `PERSONAL_TOOLS`) is the only marker for personal external tools;

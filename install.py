@@ -171,13 +171,32 @@ DIVERGENT = "divergent"
 # volume. A prune offer, never an error, for the same reason `read_receipt`
 # returns None instead of raising: the index is allowed to be out of date.
 VANISHED = "vanished"
+# A bundled skill the owner's claude.ai account syncs into Claude Code as a
+# plugin (see `account_synced_skills`). In the user-scope Claude root a copy
+# of it would load twice, so the install leaves it out: `synced` is that
+# absence reported as healthy, `duplicate` a copy still on disk beside the
+# synced plugin, which the next install of that skill removes.
+SYNCED = "synced"
+DUPLICATE = "duplicate"
 
 # Every state except `current` wants a human to do something. `shadowed` is
 # excluded deliberately: a machine-wide install puts identical copies in
 # .agents and .claude *by design*, so a flag that fired on every duplicate
 # would fire on every healthy machine and mean nothing. Only `divergent`
 # changes what an agent actually reads, so only `divergent` is work.
-ACTIONABLE_STATES = (DRIFTED, MISSING, ORPHAN, UNTRACKED, MODE_MISMATCH, DIVERGENT)
+ACTIONABLE_STATES = (DRIFTED, MISSING, ORPHAN, UNTRACKED, MODE_MISMATCH, DIVERGENT, DUPLICATE)
+
+# The claude.ai marketplace publishes each bundled skill as a plugin of the
+# same name, except where Claude reserves the name for Anthropic's own (a
+# `claude-` prefix, among others). The skill inside keeps its name. Read by
+# scripts/build_marketplace.py, which writes the manifest, and by
+# `account_synced_skills`, which looks the plugin up again.
+PLUGIN_NAMES = {"claude-handoff": "background-handoff"}
+
+
+def plugin_name(skill: str) -> str:
+    """The marketplace plugin that carries a bundled skill."""
+    return PLUGIN_NAMES.get(skill, skill)
 
 
 class VendoredSkill(NamedTuple):
@@ -2098,7 +2117,10 @@ def install_one(
 ) -> str:
     refuse_personal([source.name])
     destination = root / source.name
-    takes_ownership = source.resolve() == (SOURCE_ROOT / source.name).resolve() and ownership(root, source.name).by_external is not None
+    bundled = source.resolve() == (SOURCE_ROOT / source.name).resolve()
+    if bundled and synced_from_account(root, source.name):
+        return drop_synced_copy(root, source.name, dry_run)
+    takes_ownership = bundled and ownership(root, source.name).by_external is not None
     exists = occupied(destination)
     current = exists and destination_matches_mode(destination, mode)
     if current and trees_equal(destination, source):
@@ -2143,6 +2165,26 @@ def install_one(
     if takes_ownership:
         forget_records(root, source.name, False)
     return f"installed  {destination}" + (f" (backup: {backup})" if backup else "")
+
+
+def drop_synced_copy(root: Path, name: str, dry_run: bool) -> str:
+    """Install nothing for a skill the account syncs, and remove our old copy.
+
+    Removal goes through `uninstall_one`, so the copy is backed up first and a
+    directory this collection did not put there is left alone: the account
+    plugin and a hand-made copy of the same name are the owner's to reconcile,
+    not this installer's to delete.
+    """
+    destination = root / name
+    reason = "claude.ai syncs this skill into Claude Code"
+    if not occupied(destination):
+        return f"synced  {destination} ({reason}; nothing installed here)"
+    if not ownership(root, name).ours:
+        return (
+            f"synced  {destination} ({reason}; the copy here was not installed "
+            "by this collection, so it is left in place and loads twice)"
+        )
+    return f"{uninstall_one(name, root, False, dry_run)} ({reason})"
 
 
 def check_skill_name(name: str) -> None:
@@ -2729,6 +2771,7 @@ def root_status(root: Path, bundled: Optional[Iterable[str]] = None) -> RootRepo
     """
     names = sorted(bundled) if bundled is not None else available_skills()
     known = set(names)
+    synced = account_synced_skills() if is_user_claude_root(root) else frozenset()
     receipt = read_receipt(root)
     recorded = []
     mode = None
@@ -2757,6 +2800,9 @@ def root_status(root: Path, bundled: Optional[Iterable[str]] = None) -> RootRepo
                 SkillReport(name, ORPHAN, f"not in this collection ({where})")
             )
             continue
+        if name in synced:
+            reports.append(_synced_report(name, exists))
+            continue
         if not exists:
             reports.append(
                 SkillReport(name, MISSING, "recorded installed but not on disk")
@@ -2772,6 +2818,9 @@ def root_status(root: Path, bundled: Optional[Iterable[str]] = None) -> RootRepo
             continue
         destination = root / name
         if not occupied(destination):
+            continue
+        if name in synced:
+            reports.append(_synced_report(name, True))
             continue
         installed = _installed_report(name, destination, mode)
         if receipt is None:
@@ -2794,6 +2843,18 @@ def root_status(root: Path, bundled: Optional[Iterable[str]] = None) -> RootRepo
 
     reports.sort(key=lambda item: item.name)
     return RootReport(root, version, mode, tuple(reports), tuple(notes))
+
+
+def _synced_report(name: str, exists: bool) -> SkillReport:
+    """A skill the account syncs, in the user-scope Claude root."""
+    if exists:
+        return SkillReport(
+            name,
+            DUPLICATE,
+            "claude.ai also syncs this skill, so Claude Code loads it twice; "
+            "reinstall it to remove this copy",
+        )
+    return SkillReport(name, SYNCED, "provided by claude.ai sync; no copy needed here")
 
 
 def _installed_report(name: str, destination: Path, mode: Optional[str]) -> SkillReport:
@@ -3413,6 +3474,77 @@ def probe_plugins(claude: Optional[str] = None) -> Optional[PluginProbe]:
         if isinstance(entry, dict) and isinstance(entry.get("name"), str)
     )
     return PluginProbe(installed, names)
+
+
+def is_user_claude_root(root: Path) -> bool:
+    """Whether `root` is this user's own `~/.claude/skills`.
+
+    The account's synced plugins load in every Claude Code session of this
+    user, so only this root duplicates them. A project root is an explicit
+    per-repository choice and a `--target` or `--home` root is somewhere the
+    CLI was never asked about -- which is also what keeps a test's staged home
+    from being answered with the developer's real account.
+    """
+    try:
+        return root.resolve() == (Path.home() / ".claude" / "skills").resolve()
+    except OSError:
+        return False
+
+
+def synced_skill_dir(entry: Mapping, skill: str) -> Optional[Path]:
+    """The loaded plugin directory carrying `skill`, or None.
+
+    Checked by content, not by name alone: a plugin of the same name from
+    another source is not this skill. A synced entry Claude Code shadows with
+    a local plugin of the same name has no `installPath` and is not loaded, so
+    it does not count -- the local copy is then the only one, and stays.
+    """
+    if entry.get("enabled") is False or not entry.get("installPath"):
+        return None
+    plugin_dir = Path(str(entry["installPath"]))
+    for entrypoint in (plugin_dir / "SKILL.md", plugin_dir / "skills" / skill / "SKILL.md"):
+        if frontmatter_value(entrypoint, "name") == skill:
+            return plugin_dir
+    return None
+
+
+def account_synced(probe: Optional[PluginProbe], skills: Iterable[str]) -> frozenset:
+    """Which of `skills` the claude.ai account delivers as loaded plugins. Pure."""
+    if probe is None:
+        return frozenset()
+    found = set()
+    for skill in skills:
+        entry = probe.installed.get(f"{plugin_name(skill)}@synced")
+        if isinstance(entry, Mapping) and synced_skill_dir(entry, skill) is not None:
+            found.add(skill)
+    return frozenset(found)
+
+
+_ACCOUNT_SYNCED: Optional[frozenset] = None
+
+
+def account_synced_skills() -> frozenset:
+    """Bundled skills this user's claude.ai account syncs into Claude Code.
+
+    Asked once per process: every install and status call shares the answer,
+    and asking the CLI per skill would cost a subprocess each. Empty when the
+    CLI is absent or cannot say -- installing a copy is the safe default, since
+    a duplicate costs context and a missing skill costs the skill. The same
+    `SKILLS_PLUGIN_STATUS=off` that keeps tests off the developer's real
+    plugins turns this off too.
+    """
+    global _ACCOUNT_SYNCED
+    if _ACCOUNT_SYNCED is None:
+        if os.environ.get(PLUGIN_STATUS_ENV, "on").strip().lower() in ("off", "0", "no"):
+            _ACCOUNT_SYNCED = frozenset()
+        else:
+            _ACCOUNT_SYNCED = account_synced(probe_plugins(), available_skills())
+    return _ACCOUNT_SYNCED
+
+
+def synced_from_account(root: Path, name: str) -> bool:
+    """Whether installing `name` into `root` would duplicate an account plugin."""
+    return is_user_claude_root(root) and name in account_synced_skills()
 
 
 class PluginReport(NamedTuple):

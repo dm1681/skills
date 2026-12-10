@@ -62,7 +62,7 @@ class MarketplaceTests(unittest.TestCase):
     def test_renames_only_name_skills_that_exist(self) -> None:
         # A rename for a skill that was removed is dead weight that would
         # quietly reserve a plugin name nothing uses.
-        self.assertLessEqual(set(build_marketplace.PLUGIN_NAMES), set(install.available_skills()))
+        self.assertLessEqual(set(install.PLUGIN_NAMES), set(install.available_skills()))
 
     def test_version_follows_the_skill(self) -> None:
         for entry in self.plugins:

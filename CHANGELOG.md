@@ -7,6 +7,10 @@ All notable changes to this repository are documented here. Versions follow
 
 ### Added
 
+- Skills your claude.ai account syncs into Claude Code are no longer also
+  copied into `~/.claude/skills`, where they loaded twice. The install prints
+  `synced` and backs up and removes a copy it put there earlier; `--status`
+  reports `synced`, or `duplicate` for a copy still on disk.
 - claude.ai marketplace: `.claude-plugin/marketplace.json` publishes every
   non-personal skill as its own plugin, so claude.ai (Customize → Plugins →
   Add marketplace) follows this repository and re-syncs on push instead of

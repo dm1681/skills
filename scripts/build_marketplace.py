@@ -37,12 +37,9 @@ MANIFEST = ROOT / ".claude-plugin" / "marketplace.json"
 MARKETPLACE_NAME = "dm1681-skills"
 OWNER = "dm1681"
 
-# Plugin names Claude reserves for Anthropic's own: a "claude-" or
-# "anthropic-" prefix, among others (`claude plugin validate` lists them). A
-# skill whose name collides is published under another *plugin* name; the
-# skill inside keeps its name, so it is still `/claude-handoff`, namespaced as
-# `background-handoff:claude-handoff`.
-PLUGIN_NAMES = {"claude-handoff": "background-handoff"}
+# Claude reserves these plugin-name prefixes for Anthropic's own; a skill
+# that collides is renamed in `install.PLUGIN_NAMES` (`claude plugin validate`
+# lists the full rule).
 RESERVED_PREFIXES = ("claude-", "anthropic-", "anthropics-", "cc-plugin-")
 
 
@@ -53,7 +50,7 @@ def marketplace_skills() -> list[str]:
 
 def plugin_entry(name: str) -> dict:
     entry = {
-        "name": PLUGIN_NAMES.get(name, name),
+        "name": install.plugin_name(name),
         "description": install.skill_summary(name),
         "source": f"./skills/{name}",
         "strict": False,

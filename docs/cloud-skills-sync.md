@@ -60,12 +60,23 @@ How the manifest stays right:
 - Check the manifest with `claude plugin validate .` before pushing a
   hand-made change to the generator.
 
-**Claude Code:** do not also add this marketplace to a machine that installs
-these skills with `install.py`. Each skill would then load twice, once as
-`plugin:skill` and once from `~/.claude/skills`. Anthropic documents that an
-*org* marketplace reaches Claude Code sessions signed in to the same account.
-Whether a personal one does was not confirmed when this was written. If it
-does, the same duplication applies.
+**Where the skills arrive.** Plugins added on claude.ai reach chat, Desktop
+and Cowork, and Claude Code on any machine signed in to the account (they
+show in `claude plugin list` with scope `synced`). Cloud sessions at
+claude.ai/code have no plugin browser and do not get them: keep the cloud
+environment setup script below for those.
+
+**No duplicates in Claude Code.** A skill the account syncs would load twice
+beside a copy in `~/.claude/skills`, so `install.py` leaves it out of that one
+root: the install prints `synced`, and a copy this collection put there before
+is backed up and removed (a copy it did not install is left alone). `--status`
+shows such a skill as `synced`, and a copy still on disk as `duplicate`, which
+the next install of that skill clears. Other roots (`~/.agents/skills`,
+project roots, `--target`) are unaffected. Detection asks
+`claude plugin list --json` once per run and matches each synced plugin by the
+skill name in its `SKILL.md`, so a same-named plugin from somewhere else, or a
+synced plugin Claude Code hides behind a local one, does not count.
+`SKILLS_PLUGIN_STATUS=off` turns it off along with the plugin report.
 
 **Zip upload (fallback).** Skills can still be uploaded one at a time in
 **Settings → Capabilities → Skills → "Upload skill"**. `scripts/package-skills.sh`
