@@ -1570,6 +1570,92 @@ def claimed_names(root: Path) -> set:
     return set(receipt_skills(root)) | externally_recorded(root)
 
 
+def fetch_verified(
+    collection: UpstreamCollection, reference: str, git: str, checkout: Path
+) -> tuple[str, str]:
+    """Fetch one revision into `checkout` and prove it; (commit, version).
+
+    The one copy of the three-way check `install_upstream` relies on: the
+    commit against the pin, `git status`, then the bytes on disk, because a
+    `.gitattributes` in the fetched revision defeats the first two. Anything
+    that installs from an upstream collection goes through here, so a second
+    route cannot quietly skip a step.
+    """
+    for command in upstream_fetch_commands(collection.repo, reference, git):
+        _run(command, checkout, UPSTREAM_GIT_ENV)
+    head = checkout_head(checkout, git)
+    if reference == collection.ref:
+        # A tag is a movable label. Checking it against the commit recorded
+        # here is what makes the default install reproducible; without it, a
+        # force-moved tag upstream changes what installs with no change in
+        # this repository for anyone to review.
+        if not head:
+            raise InstallError(
+                f"could not read the commit behind {collection.source} "
+                f"{collection.ref}, so the pin cannot be verified"
+            )
+        if head != collection.commit:
+            if collection.ref != collection.commit:
+                raise InstallError(
+                    f"{collection.source} {collection.ref} now points at "
+                    f"{head[:7]}, not the pinned {collection.commit[:7]}. The "
+                    "tag moved upstream: review the difference and update "
+                    f"{collection.pin_constant}, or name a revision with "
+                    f"{collection.ref_flag}"
+                )
+            # The pin is the commit itself, so there is no tag to have
+            # moved: the fetch simply did not land where it was sent.
+            raise InstallError(
+                f"{collection.source} was fetched at {collection.ref[:7]} "
+                f"but the checkout is on {head[:7]}, so nothing was installed"
+            )
+    changes = checkout_worktree_changes(checkout, git)
+    if changes is None:
+        raise InstallError(
+            f"could not confirm the {collection.source} checkout matches "
+            f"{reference}, so nothing was installed"
+        )
+    if changes:
+        raise InstallError(
+            f"the {collection.source} checkout does not match {reference} — "
+            "a git hook or filter modified it, so nothing was installed. "
+            f"First change: {changes.splitlines()[0].strip()}"
+        )
+    mismatched = checkout_content_mismatches(
+        checkout, git, collection.verify_prefix
+    )
+    if mismatched is None:
+        raise InstallError(
+            f"could not confirm the {collection.source} checkout holds the "
+            f"bytes of {reference}, so nothing was installed"
+        )
+    if mismatched:
+        raise InstallError(
+            f"the {collection.source} checkout does not hold the bytes of "
+            f"{reference}: {len(mismatched)} file(s) differ, starting with "
+            f"{mismatched[0]}. A .gitattributes in that revision, or a "
+            "content filter, rewrote them; nothing was installed"
+        )
+    # After the byte check, never before: a version read out of a tree that
+    # something rewrote on the way to disk is not evidence of anything.
+    version = (
+        declared_version(checkout, collection.subdir, collection.manifest)
+        if collection.manifest
+        else ""
+    )
+    if collection.manifest and reference == collection.ref:
+        if version != collection.version:
+            raise InstallError(
+                f"{collection.source} at {collection.ref[:7]} declares "
+                f"version {version or 'none'}, not the pinned "
+                f"{collection.version}. The pin and the release it names "
+                "have come apart: review the difference and update "
+                f"{collection.pin_constant} and its version together, or "
+                f"name a revision with {collection.ref_flag}"
+            )
+    return head, version
+
+
 def install_upstream(
     collection: UpstreamCollection,
     agents: Iterable[str],
@@ -1615,78 +1701,7 @@ def install_upstream(
     git = executable or require_git(collection.flag)
     with tempfile.TemporaryDirectory(prefix=collection.tmp_prefix) as directory:
         checkout = Path(directory)
-        for command in upstream_fetch_commands(collection.repo, reference, git):
-            _run(command, checkout, UPSTREAM_GIT_ENV)
-        head = checkout_head(checkout, git)
-        if reference == collection.ref:
-            # A tag is a movable label. Checking it against the commit recorded
-            # here is what makes the default install reproducible; without it, a
-            # force-moved tag upstream changes what installs with no change in
-            # this repository for anyone to review.
-            if not head:
-                raise InstallError(
-                    f"could not read the commit behind {collection.source} "
-                    f"{collection.ref}, so the pin cannot be verified"
-                )
-            if head != collection.commit:
-                if collection.ref != collection.commit:
-                    raise InstallError(
-                        f"{collection.source} {collection.ref} now points at "
-                        f"{head[:7]}, not the pinned {collection.commit[:7]}. The "
-                        "tag moved upstream: review the difference and update "
-                        f"{collection.pin_constant}, or name a revision with "
-                        f"{collection.ref_flag}"
-                    )
-                # The pin is the commit itself, so there is no tag to have
-                # moved: the fetch simply did not land where it was sent.
-                raise InstallError(
-                    f"{collection.source} was fetched at {collection.ref[:7]} "
-                    f"but the checkout is on {head[:7]}, so nothing was installed"
-                )
-        changes = checkout_worktree_changes(checkout, git)
-        if changes is None:
-            raise InstallError(
-                f"could not confirm the {collection.source} checkout matches "
-                f"{reference}, so nothing was installed"
-            )
-        if changes:
-            raise InstallError(
-                f"the {collection.source} checkout does not match {reference} — "
-                "a git hook or filter modified it, so nothing was installed. "
-                f"First change: {changes.splitlines()[0].strip()}"
-            )
-        mismatched = checkout_content_mismatches(
-            checkout, git, collection.verify_prefix
-        )
-        if mismatched is None:
-            raise InstallError(
-                f"could not confirm the {collection.source} checkout holds the "
-                f"bytes of {reference}, so nothing was installed"
-            )
-        if mismatched:
-            raise InstallError(
-                f"the {collection.source} checkout does not hold the bytes of "
-                f"{reference}: {len(mismatched)} file(s) differ, starting with "
-                f"{mismatched[0]}. A .gitattributes in that revision, or a "
-                "content filter, rewrote them; nothing was installed"
-            )
-        # After the byte check, never before: a version read out of a tree that
-        # something rewrote on the way to disk is not evidence of anything.
-        version = (
-            declared_version(checkout, collection.subdir, collection.manifest)
-            if collection.manifest
-            else ""
-        )
-        if collection.manifest and reference == collection.ref:
-            if version != collection.version:
-                raise InstallError(
-                    f"{collection.source} at {collection.ref[:7]} declares "
-                    f"version {version or 'none'}, not the pinned "
-                    f"{collection.version}. The pin and the release it names "
-                    "have come apart: review the difference and update "
-                    f"{collection.pin_constant} and its version together, or "
-                    f"name a revision with {collection.ref_flag}"
-                )
+        head, version = fetch_verified(collection, reference, git, checkout)
         sources = collection_skill_sources(
             checkout, collection.source, collection.subdir, collection.skip
         )
@@ -4196,25 +4211,75 @@ def cloud_bootstrap(home: Path, repo: Path = REPO_ROOT, dry_run: bool = False) -
     return f"wrote        {settings}"
 
 
-# The plugins a cloud session gets at bootstrap. A cloud container does not
-# receive the plugins the claude.ai account syncs to local machines, and the
-# global instructions route every non-trivial task through pstack, so without
-# this a cloud session reads a rule about a plugin it does not have.
-CLOUD_MARKETPLACES = {"cursor-plugins": "cursor/plugins"}
-CLOUD_PLUGINS = ("pstack@cursor-plugins",)
+# pstack's Claude Code plugin is published as its own tree in the monorepo,
+# beside the Cursor-shaped `pstack/` the skills install copies from. Both come
+# from the one pinned fetch, and this tree gets the same byte check.
+PSTACK_CLAUDE_PLUGIN = "harness/pstack/claude-code"
+PSTACK_PINNED_MARKETPLACE = "pstack-pinned"
+PSTACK_PINNED_PLUGIN = f"pstack@{PSTACK_PINNED_MARKETPLACE}"
 
 
-def cloud_plugin_actions() -> list[list[str]]:
-    """The `claude` argv tails that give a cloud session its plugins."""
-    actions = [
-        ["plugin", "marketplace", "add", source]
-        for _, source in sorted(CLOUD_MARKETPLACES.items())
+def stage_pinned_pstack_plugin(
+    cache: Path, git: str, ref: str = PSTACK_REF
+) -> None:
+    """Fetch pstack at the pin into `cache`, prove it, and wrap it as a
+    one-plugin local marketplace that `claude plugin marketplace add` takes.
+
+    The marketplace is written here rather than taken from upstream's root
+    `marketplace.json`, which sits outside every verified tree: the only
+    upstream bytes Claude Code reads are the ones this function checked.
+    """
+    if cache.exists():
+        shutil.rmtree(cache)
+    checkout = cache / "checkout"
+    checkout.mkdir(parents=True)
+    fetch_verified(PSTACK, ref, git, checkout)
+    mismatched = checkout_content_mismatches(
+        checkout, git, f"{PSTACK_CLAUDE_PLUGIN}/"
+    )
+    if mismatched is None or mismatched:
+        raise InstallError(
+            f"could not prove {PSTACK_CLAUDE_PLUGIN} at {ref[:7]} holds the "
+            "bytes of that commit, so the pstack plugin was not installed"
+        )
+    manifest = checkout / PSTACK_CLAUDE_PLUGIN / ".claude-plugin" / "plugin.json"
+    try:
+        version = json.loads(manifest.read_text(encoding="utf-8")).get("version", "")
+    except (OSError, ValueError):
+        version = ""
+    if ref == PSTACK_REF and version != PSTACK_VERSION:
+        raise InstallError(
+            f"the pstack Claude Code plugin at {ref[:7]} declares version "
+            f"{version or 'none'}, not the pinned {PSTACK_VERSION}"
+        )
+    marketplace = cache / ".claude-plugin" / "marketplace.json"
+    marketplace.parent.mkdir(parents=True)
+    marketplace.write_text(
+        json.dumps(
+            {
+                "name": PSTACK_PINNED_MARKETPLACE,
+                "owner": {"name": "dm1681-skills"},
+                "plugins": [
+                    {
+                        "name": "pstack",
+                        "source": f"./checkout/{PSTACK_CLAUDE_PLUGIN}",
+                        "version": version,
+                    }
+                ],
+            },
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+
+def cloud_plugin_actions(cache: Path) -> list[list[str]]:
+    """The `claude` argv tails that register and install the staged plugin."""
+    return [
+        ["plugin", "marketplace", "add", cache.as_posix()],
+        ["plugin", "install", PSTACK_PINNED_PLUGIN, "--scope", "user", "--yes"],
     ]
-    actions += [
-        ["plugin", "install", plugin, "--scope", "user", "--yes"]
-        for plugin in CLOUD_PLUGINS
-    ]
-    return actions
 
 
 def cloud_plugins(
@@ -4225,17 +4290,23 @@ def cloud_plugins(
     run: Callable[[list[str]], int] = lambda argv: subprocess.run(
         argv, check=False
     ).returncode,
+    stage: Callable[[Path], None] = lambda cache: stage_pinned_pstack_plugin(
+        cache, require_git("--cloud-bootstrap")
+    ),
 ) -> list[str]:
-    """Install the cloud plugins, one report line per command.
+    """Give a cloud session the pstack plugin, one report line per step.
+
+    A cloud container gets none of the plugins the claude.ai account syncs,
+    and the global instructions route every non-trivial task through pstack.
+    The plugin comes from the same pinned, byte-verified fetch as `--pstack`,
+    never from upstream's moving head.
 
     Never raises: a setup script that fails takes the session's skills offer
-    with it, so a missing CLI or a failed install is reported and skipped.
-    Re-running is safe; adding a known marketplace or installing an installed
-    plugin succeeds or fails harmlessly.
-
-    The Claude CLI installs into the real home whatever `--home` says, so a
-    staged home is skipped rather than answered with the developer's own
-    machine; `SKILLS_PLUGIN_STATUS=off` switches it off as it does `--status`.
+    with it, so a missing CLI, a failed check or a failed install is reported
+    and skipped. The Claude CLI installs into the real home whatever `--home`
+    says, so a staged home is skipped rather than answered with the
+    developer's own machine; `SKILLS_PLUGIN_STATUS=off` switches it off as it
+    does `--status`.
     """
     environ = os.environ if environ is None else environ
     if environ.get(PLUGIN_STATUS_ENV, "on").strip().lower() in ("off", "0", "no"):
@@ -4248,18 +4319,24 @@ def cloud_plugins(
     claude = claude or claude_cli()
     if not claude:
         return ["skipped      cloud plugins: `claude` is not on PATH"]
-    lines = []
-    for action in cloud_plugin_actions():
+    cache = home.expanduser() / ".cache" / "dm1681-skills" / "pstack-plugin"
+    actions = cloud_plugin_actions(cache)
+    if dry_run:
+        return [f"would stage  pstack {PSTACK_REF[:7]} -> {cache}"] + [
+            f"would run    {shlex.join(['claude', *action])}" for action in actions
+        ]
+    try:
+        stage(cache)
+    except InstallError as exc:
+        return [f"failed       pstack plugin: {exc}"]
+    lines = [f"staged       pstack {PSTACK_REF[:7]} ({PSTACK_VERSION}) -> {cache}"]
+    for action in actions:
         rendered = shlex.join(["claude", *action])
-        if dry_run:
-            lines.append(f"would run    {rendered}")
-            continue
         status = run(_claude_command(claude, action))
-        lines.append(
-            f"ran          {rendered}"
-            if status == 0
-            else f"failed ({status})  {rendered}"
-        )
+        if status != 0:
+            lines.append(f"failed ({status})  {rendered}")
+            break
+        lines.append(f"ran          {rendered}")
     return lines
 
 

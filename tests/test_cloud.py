@@ -270,63 +270,74 @@ class SummaryTests(unittest.TestCase):
 
 class CloudPluginTests(unittest.TestCase):
     """A cloud container gets no account-synced plugins, so the bootstrap
-    installs pstack itself; the global instructions assume it is there."""
+    installs pstack itself, from the pinned and verified fetch."""
 
     def setUp(self) -> None:
         self.calls: list[list[str]] = []
+        self.staged: list[Path] = []
         self.home = Path.home()
 
     def record(self, argv: list[str]) -> int:
         self.calls.append(argv)
         return 0
 
-    def test_it_adds_the_marketplace_before_installing_pstack(self) -> None:
-        lines = install.cloud_plugins(
-            self.home, claude="claude", environ={}, run=self.record
-        )
+    def stage(self, cache: Path) -> None:
+        self.staged.append(cache)
+
+    def plugins(self, **kwargs):
+        kwargs.setdefault("claude", "claude")
+        kwargs.setdefault("environ", {})
+        kwargs.setdefault("run", self.record)
+        kwargs.setdefault("stage", self.stage)
+        return install.cloud_plugins(kwargs.pop("home", self.home), **kwargs)
+
+    def test_it_installs_the_staged_pin_not_upstream_head(self) -> None:
+        lines = self.plugins()
+        cache = self.staged[0]
         self.assertEqual(
             self.calls,
             [
-                ["claude", "plugin", "marketplace", "add", "cursor/plugins"],
-                ["claude", "plugin", "install", "pstack@cursor-plugins",
+                ["claude", "plugin", "marketplace", "add", cache.as_posix()],
+                ["claude", "plugin", "install", "pstack@pstack-pinned",
                  "--scope", "user", "--yes"],
             ],
         )
-        self.assertTrue(all(line.startswith("ran") for line in lines))
+        self.assertNotIn("cursor/plugins", " ".join(map(" ".join, self.calls)))
+        self.assertIn(install.PSTACK_REF[:7], lines[0])
 
-    def test_a_failed_install_is_reported_not_raised(self) -> None:
-        lines = install.cloud_plugins(
-            self.home, claude="claude", environ={}, run=lambda argv: 1
-        )
-        self.assertTrue(all(line.startswith("failed (1)") for line in lines))
+    def test_a_failed_verification_installs_nothing(self) -> None:
+        def refuse(cache: Path) -> None:
+            raise install.InstallError("bytes differ")
 
-    def test_dry_run_runs_nothing(self) -> None:
-        lines = install.cloud_plugins(
-            self.home, dry_run=True, claude="claude", environ={}, run=self.record
-        )
+        lines = self.plugins(stage=refuse)
         self.assertEqual(self.calls, [])
-        self.assertTrue(all(line.startswith("would run") for line in lines))
+        self.assertIn("bytes differ", lines[0])
+
+    def test_a_failed_marketplace_add_stops_before_install(self) -> None:
+        lines = self.plugins(run=lambda argv: self.calls.append(argv) or 1)
+        self.assertEqual(len(self.calls), 1)
+        self.assertTrue(lines[-1].startswith("failed (1)"))
+
+    def test_dry_run_fetches_and_runs_nothing(self) -> None:
+        lines = self.plugins(dry_run=True)
+        self.assertEqual((self.calls, self.staged), ([], []))
+        self.assertTrue(lines[0].startswith("would stage"))
 
     def test_a_staged_home_never_reaches_the_real_cli(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            lines = install.cloud_plugins(
-                Path(directory), claude="claude", environ={}, run=self.record
-            )
-        self.assertEqual(self.calls, [])
+            lines = self.plugins(home=Path(directory))
+        self.assertEqual((self.calls, self.staged), ([], []))
         self.assertIn("--home", lines[0])
 
     def test_the_status_switch_turns_it_off(self) -> None:
-        lines = install.cloud_plugins(
-            self.home, claude="claude",
-            environ={"SKILLS_PLUGIN_STATUS": "off"}, run=self.record,
-        )
-        self.assertEqual(self.calls, [])
+        lines = self.plugins(environ={"SKILLS_PLUGIN_STATUS": "off"})
+        self.assertEqual((self.calls, self.staged), ([], []))
         self.assertIn("SKILLS_PLUGIN_STATUS", lines[0])
 
     def test_no_cli_is_a_skip(self) -> None:
         with mock.patch.object(install, "claude_cli", return_value=None):
-            lines = install.cloud_plugins(self.home, environ={}, run=self.record)
-        self.assertEqual(self.calls, [])
+            lines = self.plugins(claude=None)
+        self.assertEqual((self.calls, self.staged), ([], []))
         self.assertIn("not on PATH", lines[0])
 
 

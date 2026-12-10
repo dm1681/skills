@@ -10,8 +10,9 @@
 # for every repo used in that environment. No files are committed to any repo.
 #
 # It installs no skills of this collection. It clones the collection,
-# installs the pstack plugin (the global instructions route work through it,
-# and a cloud container gets no account-synced plugins), and registers a
+# installs the pstack plugin from the pinned, verified --pstack fetch (the
+# global instructions route work through it, and a cloud container gets no
+# account-synced plugins), and registers a
 # SessionStart hook that asks you what to install once the session is running. That
 # is the point: a setup script runs before anyone is present to consult, so
 # anything it decides is decided for you and has to be re-decided here every

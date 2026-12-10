@@ -104,7 +104,11 @@ git clone --depth 1 https://github.com/dm1681/skills /opt/agent-skills || true
 ```
 
 `--cloud-bootstrap` registers a user-scope `SessionStart` hook and installs one
-plugin: pstack, from the `cursor/plugins` marketplace. The global instructions
+plugin: pstack, as `pstack@pstack-pinned`. It comes from the same pinned,
+byte-verified fetch as `--pstack` (`PSTACK_REF`), never from upstream's moving
+head; the bootstrap checks pstack's Claude Code plugin tree
+(`harness/pstack/claude-code`) the same way and wraps it in a one-plugin local
+marketplace under `~/.cache/dm1681-skills/`. The global instructions
 route every non-trivial task through pstack's poteto-mode, and a cloud
 container gets none of the plugins the claude.ai account syncs to local
 machines, so without it a cloud session would skip that section. A missing
