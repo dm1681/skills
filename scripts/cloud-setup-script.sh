@@ -9,8 +9,10 @@
 # It runs once before Claude Code launches in each cloud session (result cached),
 # for every repo used in that environment. No files are committed to any repo.
 #
-# It installs NO skills. It clones the collection and registers a SessionStart
-# hook, and the hook asks you what to install once the session is running. That
+# It installs no skills of this collection. It clones the collection,
+# installs the pstack plugin (the global instructions route work through it,
+# and a cloud container gets no account-synced plugins), and registers a
+# SessionStart hook that asks you what to install once the session is running. That
 # is the point: a setup script runs before anyone is present to consult, so
 # anything it decides is decided for you and has to be re-decided here every
 # time it should change. Choosing in the session instead means this field holds

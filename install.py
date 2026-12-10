@@ -4196,6 +4196,73 @@ def cloud_bootstrap(home: Path, repo: Path = REPO_ROOT, dry_run: bool = False) -
     return f"wrote        {settings}"
 
 
+# The plugins a cloud session gets at bootstrap. A cloud container does not
+# receive the plugins the claude.ai account syncs to local machines, and the
+# global instructions route every non-trivial task through pstack, so without
+# this a cloud session reads a rule about a plugin it does not have.
+CLOUD_MARKETPLACES = {"cursor-plugins": "cursor/plugins"}
+CLOUD_PLUGINS = ("pstack@cursor-plugins",)
+
+
+def cloud_plugin_actions() -> list[list[str]]:
+    """The `claude` argv tails that give a cloud session its plugins."""
+    actions = [
+        ["plugin", "marketplace", "add", source]
+        for _, source in sorted(CLOUD_MARKETPLACES.items())
+    ]
+    actions += [
+        ["plugin", "install", plugin, "--scope", "user", "--yes"]
+        for plugin in CLOUD_PLUGINS
+    ]
+    return actions
+
+
+def cloud_plugins(
+    home: Path,
+    dry_run: bool = False,
+    claude: Optional[str] = None,
+    environ: Optional[Mapping[str, str]] = None,
+    run: Callable[[list[str]], int] = lambda argv: subprocess.run(
+        argv, check=False
+    ).returncode,
+) -> list[str]:
+    """Install the cloud plugins, one report line per command.
+
+    Never raises: a setup script that fails takes the session's skills offer
+    with it, so a missing CLI or a failed install is reported and skipped.
+    Re-running is safe; adding a known marketplace or installing an installed
+    plugin succeeds or fails harmlessly.
+
+    The Claude CLI installs into the real home whatever `--home` says, so a
+    staged home is skipped rather than answered with the developer's own
+    machine; `SKILLS_PLUGIN_STATUS=off` switches it off as it does `--status`.
+    """
+    environ = os.environ if environ is None else environ
+    if environ.get(PLUGIN_STATUS_ENV, "on").strip().lower() in ("off", "0", "no"):
+        return [f"skipped      cloud plugins: {PLUGIN_STATUS_ENV} is off"]
+    if home.expanduser().resolve() != Path.home().resolve():
+        return [
+            "skipped      cloud plugins: --home is not this user's home, and "
+            "the claude CLI installs into the real one"
+        ]
+    claude = claude or claude_cli()
+    if not claude:
+        return ["skipped      cloud plugins: `claude` is not on PATH"]
+    lines = []
+    for action in cloud_plugin_actions():
+        rendered = shlex.join(["claude", *action])
+        if dry_run:
+            lines.append(f"would run    {rendered}")
+            continue
+        status = run(_claude_command(claude, action))
+        lines.append(
+            f"ran          {rendered}"
+            if status == 0
+            else f"failed ({status})  {rendered}"
+        )
+    return lines
+
+
 def launcher_hint(bin_dir: Optional[Path] = None) -> Optional[str]:
     """One line telling the reader how to get the `skills` command, or None.
 
@@ -4853,6 +4920,8 @@ def main(argv: Optional[list[str]] = None) -> int:
             return 0
         if args.cloud_bootstrap:
             print(cloud_bootstrap(args.home.expanduser(), dry_run=args.dry_run))
+            for line in cloud_plugins(args.home, dry_run=args.dry_run):
+                print(line)
             return 0
         if args.setup_path:
             return setup_path(args)

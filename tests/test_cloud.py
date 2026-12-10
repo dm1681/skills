@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 
@@ -265,6 +266,68 @@ class SummaryTests(unittest.TestCase):
         clause = install.first_clause("word " * 40)
         self.assertLessEqual(len(clause), 97)
         self.assertTrue(clause.endswith("…"))
+
+
+class CloudPluginTests(unittest.TestCase):
+    """A cloud container gets no account-synced plugins, so the bootstrap
+    installs pstack itself; the global instructions assume it is there."""
+
+    def setUp(self) -> None:
+        self.calls: list[list[str]] = []
+        self.home = Path.home()
+
+    def record(self, argv: list[str]) -> int:
+        self.calls.append(argv)
+        return 0
+
+    def test_it_adds_the_marketplace_before_installing_pstack(self) -> None:
+        lines = install.cloud_plugins(
+            self.home, claude="claude", environ={}, run=self.record
+        )
+        self.assertEqual(
+            self.calls,
+            [
+                ["claude", "plugin", "marketplace", "add", "cursor/plugins"],
+                ["claude", "plugin", "install", "pstack@cursor-plugins",
+                 "--scope", "user", "--yes"],
+            ],
+        )
+        self.assertTrue(all(line.startswith("ran") for line in lines))
+
+    def test_a_failed_install_is_reported_not_raised(self) -> None:
+        lines = install.cloud_plugins(
+            self.home, claude="claude", environ={}, run=lambda argv: 1
+        )
+        self.assertTrue(all(line.startswith("failed (1)") for line in lines))
+
+    def test_dry_run_runs_nothing(self) -> None:
+        lines = install.cloud_plugins(
+            self.home, dry_run=True, claude="claude", environ={}, run=self.record
+        )
+        self.assertEqual(self.calls, [])
+        self.assertTrue(all(line.startswith("would run") for line in lines))
+
+    def test_a_staged_home_never_reaches_the_real_cli(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            lines = install.cloud_plugins(
+                Path(directory), claude="claude", environ={}, run=self.record
+            )
+        self.assertEqual(self.calls, [])
+        self.assertIn("--home", lines[0])
+
+    def test_the_status_switch_turns_it_off(self) -> None:
+        lines = install.cloud_plugins(
+            self.home, claude="claude",
+            environ={"SKILLS_PLUGIN_STATUS": "off"}, run=self.record,
+        )
+        self.assertEqual(self.calls, [])
+        self.assertIn("SKILLS_PLUGIN_STATUS", lines[0])
+
+    def test_no_cli_is_a_skip(self) -> None:
+        with mock.patch.object(install, "claude_cli", return_value=None):
+            lines = install.cloud_plugins(self.home, environ={}, run=self.record)
+        self.assertEqual(self.calls, [])
+        self.assertIn("not on PATH", lines[0])
 
 
 if __name__ == "__main__":

@@ -29,9 +29,12 @@ check `docs/agent-support.md` in the skills checkout for loading gaps.
 
 ## pstack
 
-In Claude Code, on a machine where the claude.ai account syncs the `pstack`
-plugin, the owner works in pstack's **poteto-mode** and pstack governs. Its
-folder is `~/.claude/plugins/synced/*/pstack/`, called `<pstack>` below.
+In Claude Code with the `pstack` plugin installed, the owner works in
+pstack's **poteto-mode** and pstack governs. Local machines get it from the
+claude.ai account; cloud sessions install it at bootstrap. `<pstack>` below is
+the plugin's folder: `~/.claude/plugins/synced/*/pstack/` when the account
+syncs it, otherwise the `installPath` of the `pstack@…` entry in
+`claude plugin list --json`.
 
 1. poteto-mode is the entry point for every non-trivial task: a code change,
    a bug, a design, an investigation that needs rigor. Before starting one,
@@ -46,7 +49,7 @@ folder is `~/.claude/plugins/synced/*/pstack/`, called `<pstack>` below.
 3. pstack's skills are hidden from the skill list. Run one by reading
    `<pstack>/skills/<name>/SKILL.md`, as the adapter says.
 
-Where `<pstack>` is absent (another agent, a cloud session), skip this
+Where Claude Code has no pstack, or the agent is not Claude Code, skip this
 section; the rest of this file is the whole rule.
 
 ## Linear work tracking and handoffs

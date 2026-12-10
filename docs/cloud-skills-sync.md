@@ -103,9 +103,15 @@ git clone --depth 1 https://github.com/dm1681/skills /opt/agent-skills || true
 /opt/agent-skills/install.sh --cloud-bootstrap || true
 ```
 
-`--cloud-bootstrap` registers a user-scope `SessionStart` hook and stops there.
-The hook asks *you*, once the session is running, which skills you want; see
-[Choosing in the session](#choosing-in-the-session) below.
+`--cloud-bootstrap` registers a user-scope `SessionStart` hook and installs one
+plugin: pstack, from the `cursor/plugins` marketplace. The global instructions
+route every non-trivial task through pstack's poteto-mode, and a cloud
+container gets none of the plugins the claude.ai account syncs to local
+machines, so without it a cloud session would skip that section. A missing
+`claude` CLI or a failed install is reported and skipped, never fatal. The
+hook then asks *you*, once the session is running, which of this collection's
+skills you want; see [Choosing in the session](#choosing-in-the-session)
+below.
 
 That indirection is the point. A setup script runs before anyone is present to
 consult, so any skill set it hard-codes is a set chosen on your behalf — and
