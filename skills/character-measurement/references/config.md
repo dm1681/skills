@@ -54,7 +54,9 @@ from it (tier 3). It becomes a reference only after both of these:
 2. The user looks at it and approves it. Record that in the config:
    `{"path": "...", "kind": "head_front_derived", "approved_by": "<user>",
    "tier1_evidence": "<path to that JSON>"}`. The loader refuses a derived
-   reference without `approved_by`.
+   reference without `approved_by` or an evidence file. Both `plan` and `run`
+   check the saved reference and derived file paths, tier, face size and
+   calibrated scores. Re-run the comparison if either image changes.
 
 It never enters calibration: the generator's drift is built into it.
 

@@ -17,6 +17,7 @@ export const meta = {
 //
 // args:
 //   config, stage, mesh, run, skillDir   required
+//   targetMasks     SHOT=PATH entries for the first gate (required for texture)
 //   prev            evidence folder of the previous stage (the regression baseline)
 //   workdir         where specialists write new files (default: <mesh folder>/wf-<run>-<stage>)
 //   maxRounds       plan-and-fix rounds before giving up (default 3)
@@ -256,7 +257,7 @@ async function faceTournament(t, round, mesh, g) {
 
 // ------------------------------------------------------------------------ loop
 let mesh = A.mesh
-let g = await gateRun(mesh, 'r0', A.prev || null, [], 'Gate')
+let g = await gateRun(mesh, 'r0', A.prev || null, A.targetMasks || [], 'Gate')
 if (!g || g.verdict === 'ERROR') return { status: 'ERROR', detail: g ? g.next : 'gate agent died' }
 const history = [{ round: 0, verdict: g.verdict, stage_dir: g.stage_dir }]
 let refutations = []

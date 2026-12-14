@@ -1,6 +1,10 @@
 # Evidence
 
-Every gate run writes one folder; nothing is kept only in a transcript.
+Each stage gets a fresh folder. The summary records SHA-256 hashes of the mesh,
+config, reference inputs, calibration and evidence files. Finalization verifies
+these before accepting checklist changes. Keep the inputs and evidence in place
+through review. A failed attempt leaves logs for diagnosis. Use a new run ID
+after correcting the error.
 
 ```
 <evidence_root>/<character>/<run>/<stage>/

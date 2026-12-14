@@ -45,6 +45,7 @@ q_left/left the nose points image-LEFT. Check a reference's nose direction, not 
 file name, when you pair it with a view.
 """
 import argparse
+import hashlib
 import json
 import math
 import os
@@ -126,7 +127,7 @@ def render_meshes(sc):
     return [o for o in sc.objects if o.type == "MESH" and not o.hide_render and o.visible_get()]
 
 
-def world_verts(sc):
+def world_verts(sc, geometry=None):
     dg = bpy.context.evaluated_depsgraph_get()
     chunks = []
     for o in render_meshes(sc):
@@ -138,6 +139,12 @@ def world_verts(sc):
             me.vertices.foreach_get("co", co)
             M = np.array(ev.matrix_world)
             chunks.append(co.reshape(-1, 3) @ M[:3, :3].T + M[:3, 3])
+            if geometry is not None:
+                geometry.update(chunks[-1].tobytes())
+                for collection, prop in ((me.polygons, "loop_total"), (me.loops, "vertex_index")):
+                    indices = np.empty(len(collection), np.int32)
+                    collection.foreach_get(prop, indices)
+                    geometry.update(indices.tobytes())
         ev.to_mesh_clear()
     if not chunks:
         raise SystemExit("no renderable mesh")
@@ -159,7 +166,8 @@ def normalise(sc, front_axis):
         o.parent = root
         o.matrix_world = mw
     bpy.context.view_layer.update()
-    V0 = world_verts(sc)
+    geometry = hashlib.sha256()
+    V0 = world_verts(sc, geometry)
     ang = math.radians(FRONT_ROT[front_axis])
     R = np.array([[math.cos(ang), -math.sin(ang), 0], [math.sin(ang), math.cos(ang), 0], [0, 0, 1]])
     V1 = V0 @ R.T
@@ -172,7 +180,7 @@ def normalise(sc, front_axis):
     root.location = Vector(t)
     bpy.context.view_layer.update()
     return V2 + t, {"front_axis": front_axis, "scale": round(float(s), 6), "height_m": TARGET_H,
-                    "vertices": int(len(V0))}
+                    "vertices": int(len(V0)), "geometry_sha256": geometry.hexdigest()}
 
 
 def apply_look(sc, look):
@@ -359,7 +367,7 @@ def frame_head(rig, view, V, a, head_z, pivot=None):
     d = (F / 2) / ((SENSOR_H / 2) / a.lens)
     rig.cam.data.shift_x = rig.cam.data.shift_y = 0.0
     rig.place(view, d, zc, pivot, look=a.look)
-    return {"distance_m": round(d, 4), "camera_z_m": round(zc, 4), "pivot_xy": [round(v, 4) for v in pivot],
+    return {"distance_m": round(d, 4), "camera_z_m": round(zc, 4), "pivot_xy": [float(v) for v in pivot],
             "head_height_m": round(head_h, 4), "frame_height_m": round(F, 4)}
 
 
@@ -376,14 +384,14 @@ def main():
     info = {"model": os.path.abspath(a.model), "mode": a.mode, "look": a.look, "res": list(a.res),
             "lens_mm": a.lens, "sensor_height_mm": SENSOR_H, "samples": a.samples,
             "view_transform": "Standard", "blender": bpy.app.version_string,
-            "normalisation": norm, "views": {}}
+            "normalisation": norm, "geometry_sha256": norm["geometry_sha256"], "views": {}}
     if a.mode == "head":
         if a.head_z:
             head_z = tuple(float(v) for v in a.head_z.split(","))
             info["head_z"] = {"top": head_z[0], "chin": head_z[1], "source": "--head-z"}
         else:
             head_z = (1.0, DEFAULT_CHIN)
-            info["head_z"] = {"top": 1.0, "chin": round(DEFAULT_CHIN, 4), "source": "default-7.5-heads",
+            info["head_z"] = {"top": 1.0, "chin": DEFAULT_CHIN, "source": "default-7.5-heads",
                               "warning": "head bounds guessed; pass --head-z from keypoints"}
     for view in a.views:
         if a.mode == "fullbody":

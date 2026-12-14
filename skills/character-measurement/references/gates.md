@@ -3,7 +3,21 @@
 Run each stage with
 `uv run scripts/gate.py run CONFIG --stage STAGE --mesh MESH --run RUN --prev PREV_STAGE_DIR`
 (`--prev` from `cleanup` on). Use one `RUN` id for the stages of one attempt, so
-the evidence for that attempt sits together.
+the evidence for that attempt sits together. Use a fresh run ID to repeat
+a stage. The gate refuses an existing stage folder, even after a failed run.
+Only `generated` may omit `--prev`. A baseline can be the preceding stage or
+a prior revision of this stage. Use the same config, references, calibration
+and rendering settings. Rerun older baselines without evidence hashes.
+
+For `texture`, supply at least one `--target-mask SHOT=PATH` for the intended
+change. The stage also checks the evaluated vertex positions and polygon
+indices against the previous mesh. Keep vertex and face ordering stable.
+
+Review the entire checklist, including regression heatmaps and the rig
+deformation check when present. Keep item IDs and descriptions intact.
+Missing scores or incomplete jitter measurements cannot certify a pass.
+Only the numerical gates can establish a candidate pass. The checklist
+confirms that review is complete.
 
 ## Every stage
 
@@ -50,12 +64,13 @@ resolve.
 - The likeness check compares every face score with the previous stage's. The
   allowed change is the sum of both runs' **noise floors**, measured by
   re-rendering each shot with the camera turned +-2 degrees. Noise is measured per
-  run and per gate, never assumed.
+  run and per gate. Missing noise data leaves the comparison incomplete.
 - The heatmaps (`overlays/regression_*.png`) must light up only the regions the
   pass targeted. Give the gate those regions as masks
   (`--target-mask head_front=mask.png`) and it reports
   `hot_outside_mask_frac`: the share of the worst 1% of changed pixels that fall
-  outside the target. That number is report-only until calibrated on passes the
+  outside the target. Zero differences produce no hotspots. Ties are capped
+  at the pixel budget in image order. That number is report-only until calibrated on passes the
   user has labelled good and bad; until then the heatmap is read by eye.
 
 ## Escalation

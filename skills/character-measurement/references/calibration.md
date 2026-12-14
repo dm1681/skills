@@ -17,6 +17,9 @@ judge, so using them would let a flawed model set its own pass line.
 `N` is the face box of the full-body reference:
 `uv run scripts/silhouette.py landmarks REF` -> `head_box[2]`. `gate.py plan`
 warns when a reference's face size is more than 20% off the calibrated size.
+It also flags missing same-character pairs. Shared thresholds can still be
+used for that style. Report which characters lack their own positive examples.
+Calibration and comparison both crop to 224 px before the matched degradation.
 
 Inputs come from each config: its front-facing references (`full_body_front`,
 `head_front`, `expression`) plus `calibration.images`. Only front-facing art is

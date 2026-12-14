@@ -49,6 +49,11 @@ def load(path):
         if kind == "head_front_derived" and not r.get("approved_by"):
             raise ConfigError(f"{path.name}: a derived head reference needs 'approved_by' "
                               "(the user approves it after it passes the tier-1 check)")
+        if kind == "head_front_derived":
+            evidence = res(r.get("tier1_evidence"))
+            if not evidence or not Path(evidence).is_file():
+                raise ConfigError(f"{path.name}: derived head requires a tier1_evidence file")
+            r = {**r, "tier1_evidence": evidence}
         mode, view = KINDS[kind]
         refs.append({**r, "path": res(r["path"]), "matte": res(r.get("matte")),
                      "mode": mode, "view": r.get("view", view)})

@@ -186,6 +186,13 @@ All notable changes to this repository are documented here. Versions follow
 
 ### Fixed
 
+- Character Measurement 1.0.0 checks fresh render evidence, measured noise,
+  face tiers and baseline compatibility before accepting a stage. Use a new
+  run ID for retries and pass a prior stage after generation. Texture runs
+  require a target mask. Re-run legacy evidence before using it as a baseline.
+  Mesh checks detect interleaved UV edits and material reassignment. Identical
+  frames produce no hotspots.
+
 - The dashboard and `skills status` no longer crash over SSH on Windows with
   `WinError 448` ("untrusted mount point"). OpenSSH for Windows runs sessions
   under Redirection Guard, which refuses to follow a symlink or junction that

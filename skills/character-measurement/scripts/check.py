@@ -174,6 +174,8 @@ def check(base, cand, front_axis="-Y", region=None, patch=None, target=None, rul
     if not patch:
         same_topo = gb.F.shape == gc.F.shape and np.array_equal(gb.F, gc.F)
         same_rest = gb.digest_except_geometry() == gc.digest_except_geometry()
+        if gb.P.shape != gc.P.shape:
+            return {**out, "verdict": "FAIL", "note": "vertex count changed: use --patch"}
         moved = np.flatnonzero(np.any(gb.P != gc.P, axis=1))
         rows = moved if region is None else load_region(region, len(gb.P))
         outside_moved = int(np.setdiff1d(moved, rows).size) if region is not None else 0
@@ -231,6 +233,8 @@ def check(base, cand, front_axis="-Y", region=None, patch=None, target=None, rul
         _patch_quality(C, R, Vb, Vc, F_b, F_c, faces, faces_b, self_intersect)
     bd = mk.open_edge_count(gc.P, gc.F) - mk.open_edge_count(gb.P, gb.F)
     C["boundary_delta"] = {"value": int(bd), "verdict": verdict(bd, R["boundary_delta_max"])}
+    if target and not len(faces):
+        C["target"] = {"verdict": "FAIL", "note": "no edited faces to compare with the target"}
     if target and len(faces):
         rows_t = np.unique(F_c[faces])
         d, kind = target_distances(Vc[rows_t], target, frame)
@@ -270,6 +274,8 @@ def _patch_bytes(gb, gc, del_faces):
                 out["indices_only_lost_patch"] = False
             continue
         jc = gc.js["meshes"][pc["mesh"]]["primitives"][pc["prim"]]
+        if jb.get("material") != jc.get("material"):
+            out["materials"] = False
         if set(jb["attributes"]) != set(jc["attributes"]):
             out["vertex_buffers"] = False
             continue
@@ -285,6 +291,10 @@ def _patch_bytes(gb, gc, del_faces):
     for i in range(len(gb.js.get("images", []))):
         if gb.image_bytes(i) != gc.image_bytes(i):
             out["images"] = False
+    for table in ("textures", "samplers"):
+        original = gb.js.get(table, [])
+        if original != gc.js.get(table, [])[:len(original)]:
+            out["materials"] = False
     nm = len(gb.js.get("materials", []))
     if json.dumps(gb.js.get("materials", []), sort_keys=True) != json.dumps(gc.js.get("materials", [])[:nm],
                                                                           sort_keys=True):

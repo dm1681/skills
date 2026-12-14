@@ -59,7 +59,7 @@ class GLB:
         self.path = path
         self._layout()
 
-    def view(self, acc_idx):
+    def view(self, acc_idx, *, buffer=None):
         """A writable numpy view of an accessor inside the BIN buffer (handles stride)."""
         a = self.js["accessors"][acc_idx]
         bv = self.js["bufferViews"][a["bufferView"]]
@@ -67,7 +67,7 @@ class GLB:
         n = NC[a["type"]]
         start = bv.get("byteOffset", 0) + a.get("byteOffset", 0)
         stride = bv.get("byteStride") or dt.itemsize * n
-        base = np.frombuffer(self.bin, dtype=np.uint8)
+        base = np.frombuffer(self.bin if buffer is None else buffer, dtype=np.uint8)
         return np.ndarray(shape=(a["count"], n), dtype=dt, buffer=base, offset=start,
                           strides=(stride, dt.itemsize))
 
@@ -258,20 +258,14 @@ class GLB:
     def digest_except_geometry(self):
         """SHA-256 of everything but POSITION/NORMAL data: indices, UVs, images,
         materials. Equal digests mean a vertex-only edit touched nothing else."""
-        skip = []
+        # Positions, normals and UVs can share a strided buffer view. Mask
+        # exactly the permitted components and retain padding and other attributes.
+        masked = bytearray(self.bin)
         for pr in self.prims:
-            for acc in (pr["pos"], pr["nrm"]):
-                if acc is None:
-                    continue
-                a = self.js["accessors"][acc]
-                bv = self.js["bufferViews"][a["bufferView"]]
-                skip.append((bv.get("byteOffset", 0), bv.get("byteOffset", 0) + bv["byteLength"]))
-        h = hashlib.sha256()
-        pos = 0
-        for s, e in sorted(skip):
-            h.update(self.bin[pos:s])
-            pos = max(pos, e)
-        h.update(self.bin[pos:])
+            for idx in (pr["pos"], pr["nrm"]):
+                if idx is not None:
+                    self.view(idx, buffer=masked).fill(0)
+        h = hashlib.sha256(masked)
         js = json.loads(json.dumps(self.js))
         for pr in self.prims:              # POSITION min/max legitimately change
             js["accessors"][pr["pos"]].pop("min", None)

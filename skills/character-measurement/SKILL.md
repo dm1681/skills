@@ -1,7 +1,7 @@
 ---
 name: character-measurement
 description: Measure a 3D character against its reference art and gate each pipeline stage on scores instead of eyeballing - silhouette, proportions, face likeness at full-body and head scale, colour, and before/after regressions, with evidence recorded per run. Use when building or improving a 3D character from reference images, judging whether a render matches its reference, checking a cleanup, texture or rig pass for regressions, or dispatching specialist agents (shape, face, colour, texture, materials, hair, rig, lighting, scene) on a character asset.
-version: 0.6.0
+version: 1.0.0
 ---
 
 # Character measurement
@@ -37,13 +37,16 @@ what the gates judge; the reference art is what they are judged against.
    calibrated or report-only with a stated reason.
 3. **Run the stage gate** on the mesh:
    `uv run scripts/gate.py run CONFIG --stage STAGE --mesh MESH --run RUN [--prev PREV_STAGE_DIR]`.
-   Stages: `generated`, `cleanup`, `texture`, `rig`. Read
+   Use a fresh run ID for each attempt. After `generated`, pass `--prev` with
+   the preceding stage's evidence. A revision can use the same stage as its
+   baseline. Texture also needs `--target-mask SHOT=PATH`. Read
    [references/gates.md](references/gates.md) for what each stage checks and
    what to do on each verdict. Done when the stage folder holds `summary.json`.
 4. **Look at the evidence**: the silhouette overlay, the regression heatmaps, and
    the head renders. Tick `structural_checklist.md`, then run
    `uv run scripts/gate.py finalize STAGE_DIR`. Done when the verdict is `PASS`,
-   `FAIL` or `LOOKALIKE`, not `PENDING_MANUAL`.
+   `FAIL`, `LOOKALIKE` or `BORDERLINE`. Investigate `NOT_RUN` and `SETUP_ERROR`.
+   A `REPORT` remains inconclusive after review.
 5. **Act on the verdict** using `summary.json` -> `next`, which applies the
    escalation rules mechanically. To improve the asset, dispatch specialists per
    [references/specialists.md](references/specialists.md). To move one region
@@ -92,6 +95,7 @@ inline metadata. Every command prints one JSON object to stdout.
 | `check.py` | Render-free pass lines for an edit against its base (moves outside the region, new flips, slivers, creases, holes, self-intersections, target distance). |
 | `face_screen.py` | Seconds-scale stand-in for the gate's face check: footprint test, then paired tier-1 scores. |
 | `patch.py` | Topology repair under the patch contract: `select` declares the faces, `fill` rebuilds them (height field or 3D fill, own UV island and textures) with every byte outside identical, `sweep` renders and ranks fill variants, `masks` writes the gate's target masks, `stitch` joins a separately generated part onto the character at seam planes. |
+| `selftest_gate.py` | Check evidence integrity, checklist completion, tier eligibility, score and regression decisions without rendering. |
 | `selftest_patch.py` | Synthetic end-to-end check of `patch.py` and the patch contract. |
 | `fit.py` | `run`, `region`, `selftest`, `setup`, `convert`: deform a region of a GLB toward the references by differentiable rendering (DRTK, MIT), through the gate's cameras. Topology, UVs and textures stay byte-identical. |
 | `clean.py` | `run`, `selftest`: is the character clean at close range? Holes, cracks, faceting, normals, self-intersections, blobs, seams, mip bleed, baked lighting, JPEG blocking, texel density, PBR values, and screen detectors (spurious edges, foreign colour, streaks, back faces) on locked 6 px/mm close-ups; located findings, studio/flat/clay crops and a reviewer list. `--prev` reports removed, persisting and new findings. Takes GLB, or FBX/OBJ/.blend through `model_to_glb.py`. |

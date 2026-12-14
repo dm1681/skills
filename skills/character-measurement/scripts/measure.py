@@ -148,6 +148,11 @@ def box_crop(rgb, box, size):
     return cv2.resize(crop, (size, size), interpolation=interp)
 
 
+def tier1_crop(rgb, box, px):
+    # Match existing calibration files: sample once to 224 before degradation.
+    return degrade(box_crop(rgb, box, 224), max(8, px))
+
+
 def degrade(rgb, px):
     """Down to px then back up: the information a px-sized face actually holds."""
     small = cv2.resize(rgb, (px, px), interpolation=cv2.INTER_AREA)
@@ -199,7 +204,7 @@ def identity_from_crops(ca, cb):
 
 def compare(ref_path, render_path, tier=4, bg=(0, 0, 0)):
     ref, ren = load_rgb(ref_path, bg), load_rgb(render_path, bg)
-    out = {"ref": str(ref_path), "render": str(render_path), "tier": tier,
+    out = {"ref": str(Path(ref_path).resolve()), "render": str(Path(render_path).resolve()), "tier": tier,
            "dreamsim_full": round(dreamsim(ref, ren), 4)}
     warnings = []
     if ref.shape[:2] != ren.shape[:2]:
@@ -231,14 +236,29 @@ def compare(ref_path, render_path, tier=4, bg=(0, 0, 0)):
             # Compare at the smaller face's real resolution: never invent detail
             # one side doesn't have.
             px = int(min(lr["head_box"][2], ln["head_box"][2]))
-            ca = degrade(box_crop(ref, lr["head_box"], max(px, 8)), max(px, 8))
-            cb = degrade(box_crop(ren, ln["head_box"], max(px, 8)), max(px, 8))
+            ca = tier1_crop(ref, lr["head_box"], px)
+            cb = tier1_crop(ren, ln["head_box"], px)
             out["face_px"] = px
             out["eye_dist_px"] = {"ref": lr.get("eye_dist_px"), "render": ln.get("eye_dist_px")}
             out["dreamsim_face"] = round(dreamsim(ca, cb), 4)
             out["identity_cosine"] = identity_from_crops(ca, cb)
     out["warnings"] = warnings
     return out
+
+
+def hotspots(m):
+    """Worst one percent of all pixels, excluding zero changes and capping ties."""
+    hot = np.zeros(m.shape, dtype=bool)
+    positive = np.flatnonzero(m > 0)
+    if positive.size:
+        count = (m.size + 99) // 100
+        values = m.ravel()[positive]
+        index = max(0, len(values) - count)
+        cutoff = np.partition(values, index)[index]
+        above = positive[values > cutoff]
+        hot.flat[above] = True
+        hot.flat[positive[values == cutoff][:count - len(above)]] = True
+    return hot
 
 
 _lpips = None
@@ -255,10 +275,10 @@ def diff(before_path, after_path, mask_path=None, map_path=None, bg=(0, 0, 0)):
         raise SystemExit(f"diff needs identical framing: {a.shape} vs {b.shape}")
 
     def t(x):
-        return torch.from_numpy(x).permute(2, 0, 1).float().div(127.5).sub(1).unsqueeze(0).to(DEVICE)
+        return torch.from_numpy(x.copy()).permute(2, 0, 1).float().div(127.5).sub(1).unsqueeze(0).to(DEVICE)
 
     m = _lpips(t(a), t(b))[0, 0].cpu().numpy()
-    hot = m >= np.percentile(m, 99)
+    hot = hotspots(m)
     out = {"before": str(before_path), "after": str(after_path),
            "lpips_mean": round(float(m.mean()), 5), "lpips_p99": round(float(np.percentile(m, 99)), 5)}
     if mask_path:
@@ -311,7 +331,7 @@ def calibrate(config_paths, tier=4, face_px=None):
             if not (lm and "head_box" in lm):
                 log(f"no head box: {p}")
                 continue
-            crop = degrade(box_crop(rgb, lm["head_box"], 224), face_px)
+            crop = tier1_crop(rgb, lm["head_box"], face_px)
             ff = face_info(crop)
             emb = embed(align_face(crop, ff["lmk"])) if ff else None
             faces[p] = (char, lm.get("eye_dist_px", 0.0), emb, crop)

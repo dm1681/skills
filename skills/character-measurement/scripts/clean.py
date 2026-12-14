@@ -869,7 +869,8 @@ def run(args):
                                                                "contact_clusters", "hidden_clusters",
                                                                "base_design_clusters")}
         summary["self_intersections"]["fallback"] = (si.get("base") or {}).get("fallback")
-    print(json.dumps(summary))
+    if getattr(args, "cmd", None) == "run":
+        print(json.dumps(summary))
     return res
 
 

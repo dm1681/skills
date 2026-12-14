@@ -136,7 +136,7 @@ def main():
     failures = []
 
     def expect(cond, what):
-        print(("ok   " if cond else "FAIL ") + what)
+        print(("ok   " if cond else "FAIL ") + what, file=sys.stderr)
         if not cond:
             failures.append(what)
 
@@ -159,6 +159,29 @@ def main():
         expect(h_new < spike_h - 5, f"{mode}: spike removed (peak {spike_h:.1f} -> {h_new:.1f} mm from the axis)")
         r = chk.check(str(base), str(out), patch=str(d / "patch.json"))
         expect(r["verdict"] == "PASS", f"{mode}: standalone check.py agrees")
+    # Deliberate violations on copies of the positive fixtures.
+    g.js["meshes"][0]["primitives"][0]["material"] = 1
+    wrong = d / "wrong_material.glb"
+    g.save(wrong)
+    expect(chk.check(base, wrong, patch=d / "patch.json")["verdict"] == "FAIL",
+           "reject a changed material binding outside the patch")
+    np.save(d / "far.npy", np.full((1, 3), 100.0))
+    expect(chk.check(base, base, target=d / "far.npy")["verdict"] == "FAIL",
+           "target cannot pass with no edited faces")
+    interleaved = d / "interleaved.glb"
+    g = mk.GLB(base)
+    view = g.add_view(np.c_[g.view(0), g.view(1), g.view(2)].astype("<f4").tobytes(), target=34962)
+    g.js["bufferViews"][view]["byteStride"] = 32
+    for i, offset in enumerate((0, 12, 24)):
+        g.js["accessors"][i].update(bufferView=view, byteOffset=offset)
+    g.save(interleaved)
+    g = mk.GLB(interleaved)
+    original = g.digest_except_geometry()
+    g.view(0)[0, 0] += 1
+    expect(g.digest_except_geometry() == original, "interleaved position edit permitted")
+    g.view(2)[:, 0] = 1 - g.view(2)[:, 0]
+    expect(g.digest_except_geometry() != original, "interleaved UV edit detected")
+
     # stitch: the front of a finer, tinted sphere onto a plain one
     plain, part = d / "sphere_plain.glb", d / "sphere_part.glb"
     sphere_glb(plain, n_lat=200, n_lon=400, spike=False)
@@ -177,7 +200,7 @@ def main():
     g = mk.GLB(str(out))
     expect(len(g.prims) == 3 and len(g.js["materials"]) == 3, "stitch: scaffold, part and seam primitives")
     expect(len(rep["bands"]) == 1, "stitch: one band")
-    print(f"\n{len(failures)} failure(s); files in {d}")
+    print(json.dumps({"pass": not failures, "failed": failures, "out": str(d)}))
     sys.exit(1 if failures else 0)
 
 
