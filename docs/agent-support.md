@@ -44,7 +44,7 @@ For the loading modes, availability constraints, and primary sources, see the
 ## Global instruction loading
 
 The skill-directory matrix above is separate from instruction discovery.
-`install.global_instruction_files()` writes only `~/.agents/AGENTS.md` and
+By default, `--global-instructions` writes only `~/.agents/AGENTS.md` and
 `~/.claude/CLAUDE.md`, regardless of `--agent`. Link mode imports the checkout;
 copy mode embeds the source in the shared file while Claude still imports it.
 The POSIX sync script uses the same default destinations, with
@@ -54,7 +54,7 @@ configures all agents' native instruction loaders.
 | Agent | Native instruction entry point | Coverage of the current installer |
 | --- | --- | --- |
 | Claude Code | `~/.claude/CLAUDE.md` with `@path` imports | The generated chain targets this entry point. Verify loading in a fresh session. |
-| Codex | `$CODEX_HOME/AGENTS.md` (default `~/.codex/AGENTS.md`); a nonempty `AGENTS.override.md` takes precedence | Neither file is written. Configure an explicit read of the canonical source in a discovered instruction file and verify it; `~/.agents/skills` discovery does not establish global instruction loading. |
+| Codex | `$CODEX_HOME/AGENTS.md` (default `~/.codex/AGENTS.md`) | Add `--codex-guidance` to `--global-instructions` to copy only [Continuous improvement](../global/AGENTS.md#continuous-improvement) into a managed block. A nonempty `AGENTS.override.md` takes precedence and blocks installation. |
 | Cursor | User Rules in settings; project `AGENTS.md` or `.cursor/rules` | These entry points are not configured. Add an explicit source reference through the applicable rule mechanism and verify loading. |
 | Copilot | CLI: `$COPILOT_HOME/copilot-instructions.md` (default `~/.copilot/copilot-instructions.md`); repository instructions also supported | The CLI user file is not written. Configure the relevant instruction entry point separately; IDE/cloud surfaces need their own verification. |
 | `universal` / `all` | Installer aliases, not additional instruction loaders | Installing to both skill roots gives no extra instruction-loading guarantee. |

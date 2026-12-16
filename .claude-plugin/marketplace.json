@@ -157,6 +157,16 @@
       "version": "1.0.0"
     },
     {
+      "name": "retrospective",
+      "description": "Turn lessons from completed work into lasting improvements",
+      "source": "./skills/retrospective",
+      "strict": false,
+      "skills": [
+        "./"
+      ],
+      "version": "1.0.0"
+    },
+    {
       "name": "semantic-pr-review",
       "description": "Build portable, snapshot-verified PR flows",
       "source": "./skills/semantic-pr-review",

@@ -11,6 +11,11 @@ All notable changes to this repository are documented here. Versions follow
   from the pinned, byte-verified `--pstack` fetch, so cloud Claude Code
   sessions follow the same poteto-mode rule as local ones, and the global instructions find pstack through
   `claude plugin list --json` when the account does not sync it.
+- The `retrospective` skill supports quick, focused and deep reviews. Pass
+  `--codex-guidance` with `--global-instructions` to share the continuous
+  improvement rule with Codex and keep existing Codex instructions.
+- Claude Code imports guidance on Windows with forward slashes and
+  home-relative paths. Backslash paths left the shared rules unloaded.
 - Global instructions go all in on pstack: in Claude Code, where the account
   syncs the `pstack` plugin, poteto-mode is the entry point for every
   non-trivial task and pstack wins every conflict with the global file.

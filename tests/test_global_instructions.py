@@ -45,9 +45,12 @@ def _bash() -> Optional[str]:
 BASH = _bash()
 
 
-def run_installer(*arguments: str, expected: int = 0) -> subprocess.CompletedProcess[str]:
+def run_installer(
+    *arguments: str, expected: int = 0, env: Optional[dict[str, str]] = None
+) -> subprocess.CompletedProcess[str]:
     result = subprocess.run(
         [sys.executable, str(INSTALLER), *arguments],
+        env={**os.environ, **env} if env else None,
         cwd=ROOT,
         text=True,
         capture_output=True,
@@ -82,8 +85,9 @@ class InstallerGlobalInstructionTests(unittest.TestCase):
             run_installer("--home", str(home), "--global-instructions")
             shared = home / ".agents" / "AGENTS.md"
             claude = home / ".claude" / "CLAUDE.md"
-            self.assertIn(f"@{SOURCE.resolve()}", shared.read_text(encoding="utf-8"))
-            self.assertIn(f"@{shared}", claude.read_text(encoding="utf-8"))
+            self.assertIn(f"@{SOURCE.resolve().as_posix()}", shared.read_text(encoding="utf-8"))
+            pointer = "@~/.agents/AGENTS.md" if os.name == "nt" else f"@{shared}"
+            self.assertIn(pointer, claude.read_text(encoding="utf-8").splitlines())
             # The pointer references the text instead of duplicating it.
             self.assertNotIn("Self-contained writing", shared.read_text(encoding="utf-8"))
 
@@ -94,7 +98,9 @@ class InstallerGlobalInstructionTests(unittest.TestCase):
             shared = (home / ".agents" / "AGENTS.md").read_text(encoding="utf-8")
             self.assertIn("### Self-contained writing", shared)
             claude = (home / ".claude" / "CLAUDE.md").read_text(encoding="utf-8")
-            self.assertIn(f"@{home / '.agents' / 'AGENTS.md'}", claude)
+            shared_path = home / ".agents" / "AGENTS.md"
+            pointer = "@~/.agents/AGENTS.md" if os.name == "nt" else f"@{shared_path}"
+            self.assertIn(pointer, claude.splitlines())
 
     def test_existing_home_instructions_are_backed_up_not_lost(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -132,6 +138,83 @@ class InstallerGlobalInstructionTests(unittest.TestCase):
             run_installer("--home", str(home))
             self.assertFalse((home / ".claude" / "CLAUDE.md").exists())
             self.assertFalse((home / ".agents" / "AGENTS.md").exists())
+
+
+class CodexGuidanceTests(unittest.TestCase):
+    def setUp(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.home = Path(directory.name)
+        self.path = self.home / ".codex" / "AGENTS.md"
+        self.path.parent.mkdir()
+        self.args = ("--home", str(self.home), "--skill", "retrospective")
+
+    def test_codex_requires_both_options(self) -> None:
+        run_installer(*self.args, "--codex-guidance", expected=2)
+        run_installer(*self.args, "--global-instructions")
+        self.assertFalse(self.path.exists())
+
+    def test_work_profile_refuses_the_combined_install(self) -> None:
+        (self.home / install.PROFILE_FILE).write_bytes(b"work")
+        run_installer(*self.args, "--global-instructions", "--codex-guidance", expected=2)
+        self.assertFalse(self.path.exists())
+        self.assertFalse((self.home / ".agents").exists())
+
+    def test_preserves_other_guidance_and_updates_the_section_once(self) -> None:
+        original = b"# pstack\r\n\r\nKeep these settings.\r\n"
+        self.path.write_bytes(original)
+        args = (*self.args, "--global-instructions", "copy", "--codex-guidance")
+        env = {"CODEX_HOME": str(self.home / "other")}
+        run_installer(*args, "--dry-run", env=env)
+        self.assertEqual(self.path.read_bytes(), original)
+        self.assertFalse((self.home / ".skills-backups").exists())
+        run_installer(*args, env=env)
+        self.assertFalse((self.home / "other").exists())
+        content = self.path.read_bytes()
+        self.assertTrue(content.startswith(original))
+        self.assertIn(b"## Continuous improvement\r\n", content)
+        self.assertIn(b"retrospective", content)
+        self.assertNotIn(b"## Model routing", content)
+        self.assertNotIn(b"## Linear work tracking", content)
+        run_installer(*args)
+        backups = list((self.home / ".skills-backups" / ".codex").iterdir())
+        self.assertEqual([file.read_bytes() for file in backups], [original])
+        self.assertEqual(self.path.read_bytes(), content)
+        suffix = b"\n# After\nKeep this too.\n"
+        self.path.write_bytes(content.replace(b"retrospective", b"outdated") + suffix)
+        run_installer(*args)
+        self.assertEqual(self.path.read_bytes(), content + suffix)
+
+    def test_uses_the_active_codex_home_and_refuses_overrides(self) -> None:
+        custom = self.home / "custom"
+        env = {"HOME": str(self.home), "USERPROFILE": str(self.home), "CODEX_HOME": str(custom)}
+        args = (*self.args, "--global-instructions", "--codex-guidance")
+        run_installer(*args, env=env)
+        self.assertFalse(self.path.exists())
+        self.assertIn(b"retrospective", (custom / "AGENTS.md").read_bytes())
+        (custom / "AGENTS.override.md").write_bytes(b"# Override")
+        run_installer(*args, env=env, expected=2)
+
+    def test_rejects_incomplete_or_duplicate_blocks(self) -> None:
+        args = (*self.args, "--global-instructions", "--codex-guidance")
+        run_installer(*args)
+        content = self.path.read_bytes()
+        first, last = content.splitlines()[0], content.splitlines()[-1]
+        for broken in (first, content * 2, last + b"\n" + first, first + b" user text " + last):
+            self.path.write_bytes(broken)
+            run_installer(*args, expected=2)
+            self.assertEqual(self.path.read_bytes(), broken)
+
+    def test_refuses_to_replace_a_symlink(self) -> None:
+        target = self.home / "real.md"
+        target.write_bytes(b"owned elsewhere")
+        try:
+            self.path.symlink_to(target)
+        except OSError as exc:
+            self.skipTest(str(exc))
+        run_installer(*self.args, "--global-instructions", "--codex-guidance", expected=2)
+        self.assertTrue(self.path.is_symlink())
+        self.assertEqual(target.read_bytes(), b"owned elsewhere")
 
 
 class GlobalInstructionStatusTests(unittest.TestCase):

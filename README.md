@@ -17,6 +17,7 @@ self-contained under [`skills/`](skills/).
 | `semantic-pr-review` | Explain a pull request as a source-verified semantic hierarchy and interactive flowchart. |
 | `council` | Put one brief to Codex, Claude and Gemini at extra-high effort, read-only and in parallel, and weigh their independent advice before acting. |
 | `orient` | Answer where are we, how did we get here and where are we going in a thread, at the altitude of the goal rather than the last commands. |
+| [`retrospective`](skills/retrospective/SKILL.md) | Capture a useful lesson, trace a repeated mistake or review a project's history. |
 | `viz-driven-dev` | Build the plot, overlay, or video that would show a feature's effect before implementing it, then regenerate it from real output. |
 | `linear-tracking` | Track work on a Linear issue: resume, claim, state and label changes, handoff, and the fallback when Linear cannot be reached. |
 | `wow-addon-dev` | Build, debug, package, and publish retail World of Warcraft addons under the taint and secret-value fences. |
@@ -364,6 +365,8 @@ Useful options:
 --global-instructions [link|copy]
                              install global/AGENTS.md as user-level guidance
                              in ~/.agents/AGENTS.md and ~/.claude/CLAUDE.md
+--codex-guidance             with --global-instructions, also copy the continuous
+                             improvement section into Codex user instructions
 --cloud-bootstrap            register the cloud SessionStart hook and exit,
                              installing nothing; for a cloud environment's
                              setup script, which runs before anyone can choose
@@ -434,6 +437,27 @@ access is configured separately per device. Check the
 [instruction-loading matrix](docs/agent-support.md#global-instruction-loading):
 the two installed files are not automatically discovered by every agent, and
 copy mode alone does not fix a discovery gap.
+
+### Retrospectives in Codex and Claude Code
+
+Install the skill for both agents and enable the shared habit on a personal
+machine. Use `./install.ps1` on Windows.
+
+```sh
+./install.sh --agent codex --agent claude --skill retrospective --global-instructions copy --codex-guidance
+```
+
+The [continuous improvement rule](global/AGENTS.md#continuous-improvement)
+asks agents to reflect briefly after substantial work and skip empty reports.
+Use focused mode after a recurring mistake. For a larger review, ask
+"Run a deep retrospective on the last five merged changes. Give me the
+biggest source of rework and the evidence for it."
+
+Claude Code gets the full shared instructions. Codex gets that section
+in a managed block alongside its existing instructions. Repeat the command
+when the guidance changes, even in link mode. To update a changed skill
+copy, review `--dry-run` before adding `--force`. Verify the rule and the
+skill in a fresh session outside this repository. No timer or CI job runs.
 
 `uv` is recommended; Python 3.9 or newer can be used as a fallback. Existing
 differing installations are never overwritten silently. With `--force`, the

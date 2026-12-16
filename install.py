@@ -3926,6 +3926,13 @@ def status_lines(
     return lines, bool(pending)
 
 
+def _claude_import(path: Path, home: Path) -> str:
+    """Claude Code leaves Windows backslash imports unexpanded."""
+    if os.name == "nt" and path.is_relative_to(home):
+        return "@~/" + path.relative_to(home).as_posix()
+    return "@" + path.as_posix()
+
+
 def global_instruction_files(home: Path, mode: str) -> list[tuple[Path, str]]:
     """Return the (path, content) pairs that carry the user-level instructions.
 
@@ -3956,7 +3963,7 @@ def global_instruction_files(home: Path, mode: str) -> list[tuple[Path, str]]:
             Shared by every coding agent on this machine. The instructions are
             version controlled and imported from the checkout that owns them:
 
-            @{source}
+            {_claude_import(source, root)}
 
             Agents that do not resolve `@path` imports should read that file
             directly, or reinstall with `--global-instructions copy` to write
@@ -3970,19 +3977,54 @@ def global_instruction_files(home: Path, mode: str) -> list[tuple[Path, str]]:
         Kept alongside the other agents' guidance so every tool on this machine
         loads the same instructions:
 
-        @{shared}
+        {_claude_import(shared, root)}
         """
     )
     return [(shared, header + shared_body), (claude, header + claude_body)]
 
 
-def _managed_file_state(path: Path, text: str) -> str:
+def _merge_codex_guidance(home: Path) -> tuple[Path, bytes]:
+    home = home.expanduser()
+    custom = os.environ.get("CODEX_HOME") if home == Path.home() else None
+    root = Path(custom).expanduser() if custom else home / ".codex"
+    path = root / "AGENTS.md"
+    override = root / "AGENTS.override.md"
+    if _is_link(root) or _is_link(path) or (occupied(path) and not path.is_file()):
+        raise InstallError(f"refusing to edit linked or non-file Codex guidance at {path}")
+    if path.resolve() in ((home / ".agents" / "AGENTS.md").resolve(), GLOBAL_SOURCE.resolve()):
+        raise InstallError(f"Codex guidance must have its own file: {path}")
+    if _is_link(override) or (occupied(override) and override.stat().st_size):
+        raise InstallError(f"{override} takes precedence over {path}")
+
+    source = GLOBAL_SOURCE.read_text(encoding="utf-8")
+    sections = re.findall(r"^## Continuous improvement\n.*?(?=^## |\Z)", source, re.M | re.S)
+    if len(sections) != 1:
+        raise InstallError(f"expected one Continuous improvement section in {GLOBAL_SOURCE}")
+    current = path.read_bytes() if occupied(path) else b""
+    newline = b"\r\n" if b"\r\n" in current else b"\n"
+    marker = b"<!-- dm1681/skills: continuous-improvement:"
+    begin, end = marker + b"begin -->", marker + b"end -->"
+    section = sections[0].rstrip().encode("utf-8").replace(b"\n", newline)
+    block = newline.join((begin, section, end))
+    if marker not in current:
+        gap = newline if current and not current.endswith(b"\n") else b""
+        if current and not current.endswith(newline * 2):
+            gap += newline
+        return path, current + gap + block + newline
+    markers = [line for line in current.splitlines() if marker in line]
+    if markers != [begin, end]:
+        raise InstallError(f"ambiguous Codex guidance markers in {path}")
+    return path, current[:current.index(begin)] + block + current[current.index(end) + len(end):]
+
+
+def _managed_file_state(path: Path, text: str | bytes) -> str:
     """'missing', 'current', or 'differs' for one managed instruction file."""
     if not occupied(path):
         return "missing"
     if path.is_file() and not path.is_symlink():
         try:
-            if path.read_text(encoding="utf-8") == text:
+            actual = path.read_bytes() if isinstance(text, bytes) else path.read_text(encoding="utf-8")
+            if actual == text:
                 return "current"
         except UnicodeDecodeError:
             pass
@@ -4003,7 +4045,7 @@ def global_instruction_status(home: Path, mode: str) -> list[tuple[Path, str]]:
     ]
 
 
-def _write_managed_file(path: Path, text: str, dry_run: bool) -> str:
+def _write_managed_file(path: Path, text: str | bytes, dry_run: bool) -> str:
     if _managed_file_state(path, text) == "current":
         return f"unchanged  {path}"
     exists = occupied(path)
@@ -4016,12 +4058,15 @@ def _write_managed_file(path: Path, text: str, dry_run: bool) -> str:
     if backup is not None:
         backup.parent.mkdir(parents=True, exist_ok=True)
         shutil.move(str(path), str(backup))
-    temporary = path.with_name(f".{path.name}.tmp")
+    temporary = None
     try:
-        temporary.write_text(text, encoding="utf-8")
+        with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as stream:
+            temporary = Path(stream.name)
+            stream.write(text if isinstance(text, bytes) else text.replace("\n", os.linesep).encode("utf-8"))
         os.replace(temporary, path)
     except Exception:
-        remove_path(temporary)
+        if temporary is not None:
+            remove_path(temporary)
         if backup is not None and not occupied(path):
             shutil.move(str(backup), str(path))
         raise
@@ -4535,6 +4580,11 @@ def parser() -> argparse.ArgumentParser:
             "them at this checkout, copy writes the text into ~/.agents/AGENTS.md"
         ),
     )
+    result.add_argument(
+        "--codex-guidance",
+        action="store_true",
+        help="with --global-instructions, also copy Continuous improvement into Codex's user AGENTS.md",
+    )
     interaction = result.add_mutually_exclusive_group()
     interaction.add_argument(
         "--interactive",
@@ -4677,6 +4727,7 @@ def open_dashboard(args: argparse.Namespace) -> int:
 
 
 def execute_install(args: argparse.Namespace, selected: list[str]) -> None:
+    codex = _merge_codex_guidance(args.home) if args.codex_guidance else None
     roots = stage_roots(args, args.scope)
     for root in roots:
         for skill_name in selected:
@@ -4754,6 +4805,8 @@ def execute_install(args: argparse.Namespace, selected: list[str]) -> None:
             args.home, args.global_instructions, args.dry_run
         ):
             print(result)
+        if codex:
+            print(_write_managed_file(*codex, args.dry_run))
     if args.graphify:
         install_graphify(
             args.agent,
@@ -4911,6 +4964,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     raw_args = list(sys.argv[1:] if argv is None else argv)
     args = parser().parse_args(raw_args)
     try:
+        if args.codex_guidance and args.global_instructions is None:
+            raise InstallError("--codex-guidance requires --global-instructions")
         bundled = available_skills()
         if args.matt_ref is not None and args.matt_skills:
             raise InstallError("--matt-ref is retired; curated forks are versioned in this checkout")

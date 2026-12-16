@@ -26,6 +26,21 @@ after every change.
 Instruction-file discovery is agent-specific: installing a skill directory or
 copying this text does not prove an agent loads it. When setting up a device,
 check `docs/agent-support.md` in the skills checkout for loading gaps.
+Add `--codex-guidance` to the global install to refresh the continuous
+improvement section in Codex. Install the `retrospective` skill for both agents.
+
+## Continuous improvement
+
+Before wrapping up substantial work, briefly consider what worked, what
+failed, and what would save effort next time. Skip routine tasks and leave
+no note when there is no reusable lesson.
+
+Use the `retrospective` skill in quick mode for a useful takeaway, focused
+mode after a recurring failure or meaningful correction, and deep mode for
+an explicit project retrospective. Prefer a small, verified fix over another
+standing instruction. Keep project facts local. Respect read-only requests
+and the original scope. This grants no permission to change other projects,
+global settings or memory, publish, or schedule work.
 
 ## pstack
 

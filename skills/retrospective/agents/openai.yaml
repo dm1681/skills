@@ -1,0 +1,4 @@
+interface:
+  display_name: "Retrospective"
+  short_description: "Turn lessons from completed work into lasting improvements"
+  default_prompt: "Use $retrospective to review this work and identify what would prevent repeat problems."
