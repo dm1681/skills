@@ -7,6 +7,13 @@ All notable changes to this repository are documented here. Versions follow
 
 ### Added
 
+- `3d-modeling` skill: a method and toolkit for building realistic 3D models
+  in Blender from reference images or dimensions on licence-clean bases
+  (MakeHuman/MPFB, procedural builds), with a solved reference camera,
+  parameter search, face, pose and light fitting, garments, render-free lint,
+  range-of-motion, licence and export checks, and a self-test that plants known
+  faults. Its full regression suite is `tests/m3d_regression.py`. It is a
+  personal skill, because it needs a local Blender.
 - `--cloud-bootstrap` installs the pstack plugin (`pstack@pstack-pinned`)
   from the pinned, byte-verified `--pstack` fetch, so cloud Claude Code
   sessions follow the same poteto-mode rule as local ones, and the global instructions find pstack through

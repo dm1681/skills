@@ -20,6 +20,8 @@ wrappers) installs them locally, `skills_tui.py` is the interactive dashboard,
 - Run tests: `uv run python -m unittest discover -s tests`.
 - For the Cloudflare artifact client, also run
   `node --test tests/cloudflare_artifacts.test.mjs` with Node.js 22 or newer.
+- After a change to a script of `3d-modeling`, also run `python tests/m3d_regression.py --human`
+  (Blender with MPFB, about a quarter of an hour; `unittest` does not start it).
 - Run the required checks before committing. See `RELEASING.md` for versioning and releases.
 
 ## Ship policy (interactive sessions)

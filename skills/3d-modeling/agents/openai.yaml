@@ -1,0 +1,4 @@
+interface:
+  display_name: "3D Modeling"
+  short_description: "Build realistic 3D models in Blender and prove them by measurement"
+  default_prompt: "Use $3d-modeling to build this subject in Blender from its reference image: write the spec, solve the camera, choose the route, fit the shape by search, surface it, and verify the exported file, reporting the numbers, the images and what is still assumed."

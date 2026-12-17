@@ -22,6 +22,7 @@ self-contained under [`skills/`](skills/).
 | `viz-driven-dev` | Build the plot, overlay, or video that would show a feature's effect before implementing it, then regenerate it from real output. |
 | `linear-tracking` | Track work on a Linear issue: resume, claim, state and label changes, handoff, and the fallback when Linear cannot be reached. |
 | `wow-addon-dev` | Build, debug, package, and publish retail World of Warcraft addons under the taint and secret-value fences. |
+| `3d-modeling` | Build realistic 3D models in Blender, from a reference image or dimensions, on licence-clean bases, and prove them with measured checks. |
 | `character-measurement` | Gate each stage of a 3D character against its reference art with calibrated silhouette, proportion, face and regression scores, and dispatch specialist agents at what fails. |
 | `character-builder` | Build a 3D character from reference art toward a goal and budget without supervision, stopping only at a defined end state (done, stopped or waiting on the user). |
 
@@ -91,6 +92,26 @@ subagents (shape, face, repair, texture, colour, materials, hair, rig,
 expression, lighting, scene, verifier) and ships a Workflow template that loops
 gate, plan, fix and verify. Scripts run through `uv run`, which installs their
 dependencies, CUDA PyTorch included, from inline metadata; renders need Blender.
+
+## 3D modeling
+
+`3d-modeling` gives any agent a technical artist's method and instruments for
+people, props, hard-surface objects, creatures, clothing and environment
+pieces, without Character Creator. Its one command, `scripts/m3d.py`, solves the
+camera behind a reference picture, fits a build script's dimensions or a
+MakeHuman/MPFB face, body and pose to it, recovers the photo's light, dresses the
+figure, renders through fixed cameras, measures what is off and by how much,
+audits geometry, contact, UVs, materials and rig, tests the range of motion,
+checks the licences of what went in, and re-imports what it exports.
+
+It needs Blender and is tested on 5.1; the image commands get their Python packages
+through `uv`, after `m3d.py setup` has listed them and the user agreed. People
+need the MPFB extension. Its likeness figures come from rendered people whose
+true shape is known, not from photographs.
+
+`m3d.py selftest` proves on a new machine that the instruments work there. The full
+regression suite stays in this repository, as `tests/m3d_regression.py`: run it with
+`--human` after a change to any of the skill's scripts.
 
 ## Character builder
 
@@ -669,7 +690,7 @@ Mark a work machine once, before its first install:
 The marker (`~/.dm1681-skills-profile`) makes every later install on that
 machine work-safe, with no flag to remember:
 
-- personal skills (`install.PERSONAL_SKILLS`: `character-builder`,
+- personal skills (`install.PERSONAL_SKILLS`: `3d-modeling`, `character-builder`,
   `character-measurement`, `cloudflare-artifacts`, `council`,
   `olympus-report-progress`,
   `wow-addon-dev`) are
