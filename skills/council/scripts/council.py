@@ -38,7 +38,7 @@ EXTRA_BIN_DIRS = ("~/.local/bin", "~/.npm-global/bin", "~/.npm/bin")
 # council is refused, so a council never recurses into nine more calls.
 SEAT_MARKER = "COUNCIL_SEAT"
 
-CODEX_MODEL, CODEX_EFFORT = "gpt-6.2-astra", "xhigh"
+CODEX_MODEL, CODEX_EFFORT = "gpt-6.3-astra", "xhigh"
 # Tried only when the server refuses CODEX_MODEL as a model (a ChatGPT login
 # is not offered every API model), never after a timeout or an auth error.
 CODEX_FALLBACK_MODEL = "gpt-6-astra"

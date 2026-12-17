@@ -1,6 +1,6 @@
 ---
 name: council
-description: Convene a council - put one brief to Codex (GPT-6.2 Astra), Claude (Fable 5.2) and Gemini (Neon), each at extra-high effort, read-only and in parallel, then weigh their independent advice before acting. Use when a decision is costly to reverse, when two attempts at a bug or task have failed, when choosing between designs or plans, before trusting a risky diagnosis, or when the user asks for a second opinion, other models' views, or the council.
+description: Convene a council - put one brief to Codex (GPT-6.3 Astra), Claude (Fable 5.2) and Gemini (Neon), each at extra-high effort, read-only and in parallel, then weigh their independent advice before acting. Use when a decision is costly to reverse, when two attempts at a bug or task have failed, when choosing between designs or plans, before trusting a risky diagnosis, or when the user asks for a second opinion, other models' views, or the council.
 version: 1.0.0
 ---
 
@@ -104,7 +104,7 @@ for the full text rather than pasting it.
 
 | Seat | CLI | Model | Effort |
 | --- | --- | --- | --- |
-| codex | `codex exec` | `gpt-6.2-astra`, or `gpt-6-astra` when the server refuses it | `xhigh` |
+| codex | `codex exec` | `gpt-6.3-astra`, or `gpt-6-astra` when the server refuses it | `xhigh` |
 | claude | `claude -p` | `claude-fable-5-2` | `xhigh` |
 | gemini | `agy --print` (Antigravity CLI) | `gemini-4-neon-xhigh` | `xhigh`, part of the model id |
 
