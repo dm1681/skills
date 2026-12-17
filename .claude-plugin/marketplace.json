@@ -147,6 +147,16 @@
       ]
     },
     {
+      "name": "repo-memory",
+      "description": "Recall and maintain evidence behind project decisions",
+      "source": "./skills/repo-memory",
+      "strict": false,
+      "skills": [
+        "./"
+      ],
+      "version": "1.0.0"
+    },
+    {
       "name": "research",
       "description": "Research from high-trust sources",
       "source": "./skills/research",

@@ -27,9 +27,15 @@ Instruction-file discovery is agent-specific: installing a skill directory or
 copying this text does not prove an agent loads it. When setting up a device,
 check `docs/agent-support.md` in the skills checkout for loading gaps.
 Add `--codex-guidance` to refresh Continuous improvement and Stay on goal
-in Codex. Install the `retrospective` skill for both agents.
+in Codex. Install `repo-memory` and `retrospective` for both agents.
 
 ## Continuous improvement
+
+Before substantial repository work, use `repo-memory` to recall evidence
+that could change the next decision. After the retrospective, use it to
+update an existing project document only when a lesson changes future
+work and edits are in scope. If the skill is unavailable, search the
+project's own guidance and follow its documentation conventions.
 
 Before wrapping up substantial work, briefly consider what worked, what
 failed, and what would save effort next time. Skip routine tasks and leave

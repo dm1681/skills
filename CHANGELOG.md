@@ -11,6 +11,7 @@ All notable changes to this repository are documented here. Versions follow
   from the pinned, byte-verified `--pstack` fetch, so cloud Claude Code
   sessions follow the same poteto-mode rule as local ones, and the global instructions find pstack through
   `claude plugin list --json` when the account does not sync it.
+- `repo-memory` links pre-task recall to retrospective capture in the project's own documentation. It can also consolidate entries and audit stale claims on request.
 - The `retrospective` skill supports quick, focused and deep reviews. Pass
   `--codex-guidance` with `--global-instructions` to share the continuous
   improvement rule with Codex and keep existing Codex instructions.
