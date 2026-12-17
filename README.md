@@ -365,8 +365,8 @@ Useful options:
 --global-instructions [link|copy]
                              install global/AGENTS.md as user-level guidance
                              in ~/.agents/AGENTS.md and ~/.claude/CLAUDE.md
---codex-guidance             with --global-instructions, also copy the continuous
-                             improvement section into Codex user instructions
+--codex-guidance             with --global-instructions, copy Continuous improvement
+                             and Stay on goal into Codex user instructions
 --cloud-bootstrap            register the cloud SessionStart hook and exit,
                              installing nothing; for a cloud environment's
                              setup script, which runs before anyone can choose
@@ -453,8 +453,12 @@ Use focused mode after a recurring mistake. For a larger review, ask
 "Run a deep retrospective on the last five merged changes. Give me the
 biggest source of rework and the evidence for it."
 
-Claude Code gets the full shared instructions. Codex gets that section
-in a managed block alongside its existing instructions. Repeat the command
+The [Stay on goal rule](global/AGENTS.md#stay-on-goal) asks which decision
+extra work would change. After a side question, the agent returns to the
+user's goal and carries the next step into any handoff.
+
+Claude Code gets the full shared instructions. Codex gets both sections
+in one managed block alongside its existing instructions. Repeat the command
 when the guidance changes, even in link mode. To update a changed skill
 copy, review `--dry-run` before adding `--force`. Verify the rule and the
 skill in a fresh session outside this repository. No timer or CI job runs.

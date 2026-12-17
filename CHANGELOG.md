@@ -14,6 +14,8 @@ All notable changes to this repository are documented here. Versions follow
 - The `retrospective` skill supports quick, focused and deep reviews. Pass
   `--codex-guidance` with `--global-instructions` to share the continuous
   improvement rule with Codex and keep existing Codex instructions.
+- Shared instructions now keep the user’s goal in view during side tasks and
+  handoffs. `--codex-guidance` updates both rules in one managed block.
 - Claude Code imports guidance on Windows with forward slashes and
   home-relative paths. Backslash paths left the shared rules unloaded.
 - Global instructions go all in on pstack: in Claude Code, where the account

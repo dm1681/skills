@@ -26,8 +26,8 @@ after every change.
 Instruction-file discovery is agent-specific: installing a skill directory or
 copying this text does not prove an agent loads it. When setting up a device,
 check `docs/agent-support.md` in the skills checkout for loading gaps.
-Add `--codex-guidance` to the global install to refresh the continuous
-improvement section in Codex. Install the `retrospective` skill for both agents.
+Add `--codex-guidance` to refresh Continuous improvement and Stay on goal
+in Codex. Install the `retrospective` skill for both agents.
 
 ## Continuous improvement
 
@@ -41,6 +41,25 @@ an explicit project retrospective. Prefer a small, verified fix over another
 standing instruction. Keep project facts local. Respect read-only requests
 and the original scope. This grants no permission to change other projects,
 global settings or memory, publish, or schedule work.
+
+## Stay on goal
+
+For multi-step work, track the user's intended outcome, how to tell whether
+it worked, and the next step toward it. Preserve these in summaries and
+handoffs. Update them when the user changes direction.
+
+Answer side questions and complete requested explorations. A request to
+explore an idea does not by itself replace the larger goal.
+
+Before suggesting or extending optional work, ask yourself which decision
+would change depending on the result. If the next step is the same either
+way, skip the extra work. Otherwise, name the decision and stop investigating
+once there is enough evidence to make it. Only call something a prerequisite
+if you can explain what it blocks.
+
+After a detour, briefly say what changed for the goal and what comes next.
+Resume authorized work. Keep optional follow-ups separate from the next
+step in any handoff. Skip routine reminders.
 
 ## pstack
 

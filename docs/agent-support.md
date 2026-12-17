@@ -54,7 +54,7 @@ configures all agents' native instruction loaders.
 | Agent | Native instruction entry point | Coverage of the current installer |
 | --- | --- | --- |
 | Claude Code | `~/.claude/CLAUDE.md` with `@path` imports | The generated chain targets this entry point. Verify loading in a fresh session. |
-| Codex | `$CODEX_HOME/AGENTS.md` (default `~/.codex/AGENTS.md`) | Add `--codex-guidance` to `--global-instructions` to copy only [Continuous improvement](../global/AGENTS.md#continuous-improvement) into a managed block. A nonempty `AGENTS.override.md` takes precedence and blocks installation. |
+| Codex | `$CODEX_HOME/AGENTS.md` (default `~/.codex/AGENTS.md`) | Add `--codex-guidance` to `--global-instructions` to copy [Continuous improvement](../global/AGENTS.md#continuous-improvement) and [Stay on goal](../global/AGENTS.md#stay-on-goal) into one managed block. A nonempty `AGENTS.override.md` takes precedence and blocks installation. |
 | Cursor | User Rules in settings; project `AGENTS.md` or `.cursor/rules` | These entry points are not configured. Add an explicit source reference through the applicable rule mechanism and verify loading. |
 | Copilot | CLI: `$COPILOT_HOME/copilot-instructions.md` (default `~/.copilot/copilot-instructions.md`); repository instructions also supported | The CLI user file is not written. Configure the relevant instruction entry point separately; IDE/cloud surfaces need their own verification. |
 | `universal` / `all` | Installer aliases, not additional instruction loaders | Installing to both skill roots gives no extra instruction-loading guarantee. |

@@ -3997,24 +3997,38 @@ def _merge_codex_guidance(home: Path) -> tuple[Path, bytes]:
         raise InstallError(f"{override} takes precedence over {path}")
 
     source = GLOBAL_SOURCE.read_text(encoding="utf-8")
-    sections = re.findall(r"^## Continuous improvement\n.*?(?=^## |\Z)", source, re.M | re.S)
-    if len(sections) != 1:
-        raise InstallError(f"expected one Continuous improvement section in {GLOBAL_SOURCE}")
     current = path.read_bytes() if occupied(path) else b""
     newline = b"\r\n" if b"\r\n" in current else b"\n"
+    sections = []
+    for title in ("Continuous improvement", "Stay on goal"):
+        matches = re.findall(rf"^## {title}\n.*?(?=^## |\Z)", source, re.M | re.S)
+        if len(matches) != 1:
+            raise InstallError(f"expected one {title} section in {GLOBAL_SOURCE}")
+        sections.append(matches[0].rstrip().encode("utf-8").replace(b"\n", newline))
+
     marker = b"<!-- dm1681/skills: continuous-improvement:"
     begin, end = marker + b"begin -->", marker + b"end -->"
-    section = sections[0].rstrip().encode("utf-8").replace(b"\n", newline)
-    block = newline.join((begin, section, end))
-    if marker not in current:
-        gap = newline if current and not current.endswith(b"\n") else b""
-        if current and not current.endswith(newline * 2):
-            gap += newline
-        return path, current + gap + block + newline
-    markers = [line for line in current.splitlines() if marker in line]
-    if markers != [begin, end]:
-        raise InstallError(f"ambiguous Codex guidance markers in {path}")
-    return path, current[:current.index(begin)] + block + current[current.index(end) + len(end):]
+    block = newline.join((begin, sections[0], b"", sections[1], end))
+    if marker in current:
+        markers = [line for line in current.splitlines() if marker in line]
+        if markers != [begin, end]:
+            raise InstallError(f"ambiguous Codex guidance markers in {path}")
+        prefix, _, rest = current.partition(begin)
+        managed, _, suffix = rest.partition(end)
+        legacy = newline * 2 + sections[1]
+        if b"## Stay on goal" not in managed and suffix.startswith(legacy):
+            tail = suffix[len(legacy):]
+            if not tail.strip() or re.match(rb"\s*\n#{1,2} ", tail):
+                suffix = tail
+    else:
+        prefix, suffix = current, newline
+        if prefix and not prefix.endswith(b"\n"):
+            prefix += newline
+        if prefix and not prefix.endswith(newline * 2):
+            prefix += newline
+    if any(line.strip() == b"## Stay on goal" for line in (prefix + suffix).splitlines()):
+        raise InstallError(f"unmanaged Stay on goal section in {path}, reconcile it before installing")
+    return path, prefix + block + suffix
 
 
 def _managed_file_state(path: Path, text: str | bytes) -> str:
@@ -4583,7 +4597,7 @@ def parser() -> argparse.ArgumentParser:
     result.add_argument(
         "--codex-guidance",
         action="store_true",
-        help="with --global-instructions, also copy Continuous improvement into Codex's user AGENTS.md",
+        help="with --global-instructions, copy Continuous improvement and Stay on goal into Codex's AGENTS.md",
     )
     interaction = result.add_mutually_exclusive_group()
     interaction.add_argument(

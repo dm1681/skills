@@ -182,8 +182,8 @@ instruction-loading gaps. Skill discovery alone does not load global guidance.
 
 For [retrospectives in Codex and Claude Code](README.md#retrospectives-in-codex-and-claude-code),
 install the skill and pass `--codex-guidance` with `--global-instructions`.
-Only the `## Continuous improvement` section goes into the Codex file.
-Keep it independent of agent-specific settings.
+Codex receives `## Continuous improvement` and `## Stay on goal` in one
+managed block. Keep both sections independent of agent-specific settings.
 
 ## Conventions
 

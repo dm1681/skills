@@ -173,6 +173,9 @@ class CodexGuidanceTests(unittest.TestCase):
         content = self.path.read_bytes()
         self.assertTrue(content.startswith(original))
         self.assertIn(b"## Continuous improvement\r\n", content)
+        self.assertEqual(content.count(b"## Stay on goal\r\n"), 1)
+        self.assertIn(b"which decision", content)
+        self.assertNotIn(b"## pstack", content)
         self.assertIn(b"retrospective", content)
         self.assertNotIn(b"## Model routing", content)
         self.assertNotIn(b"## Linear work tracking", content)
@@ -184,6 +187,38 @@ class CodexGuidanceTests(unittest.TestCase):
         self.path.write_bytes(content.replace(b"retrospective", b"outdated") + suffix)
         run_installer(*args)
         self.assertEqual(self.path.read_bytes(), content + suffix)
+
+    def test_upgrade_absorbs_the_matching_local_rule_once(self) -> None:
+        args = (*self.args, "--global-instructions", "--codex-guidance")
+        source = SOURCE.read_text(encoding="utf-8")
+        goal = source.split("## Stay on goal\n", 1)[1].split("\n## ", 1)[0].rstrip()
+        old = (
+            "# Personal instructions\n\n"
+            "<!-- dm1681/skills: continuous-improvement:begin -->\n"
+            "## Continuous improvement\nOld rule.\n"
+            "<!-- dm1681/skills: continuous-improvement:end -->\n\n"
+            f"## Stay on goal\n{goal}\n\n## Personal notes\nKeep these.\n"
+        )
+        extended = old.replace("## Personal notes", "A personal addition.\n\n## Personal notes")
+        self.path.write_bytes(extended.encode())
+        run_installer(*args, expected=2)
+        self.assertEqual(self.path.read_bytes(), extended.encode())
+        self.path.write_bytes(old.encode())
+        run_installer(*args)
+        updated = self.path.read_bytes()
+        self.assertTrue(updated.startswith(b"# Personal instructions\n\n"))
+        self.assertTrue(updated.endswith(b"\n\n## Personal notes\nKeep these.\n"))
+        self.assertEqual(updated.count(b"## Stay on goal"), 1)
+        self.assertLess(updated.index(goal.encode()), updated.index(b"continuous-improvement:end"))
+        run_installer(*args)
+        self.assertEqual(self.path.read_bytes(), updated)
+
+    def test_conflicting_personal_rule_is_preserved(self) -> None:
+        original = b"## Stay on goal\nMy own rule.\n"
+        self.path.write_bytes(original)
+        run_installer(*self.args, "--global-instructions", "--codex-guidance", expected=2)
+        self.assertEqual(self.path.read_bytes(), original)
+        self.assertFalse((self.home / ".agents").exists())
 
     def test_uses_the_active_codex_home_and_refuses_overrides(self) -> None:
         custom = self.home / "custom"
