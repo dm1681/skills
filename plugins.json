@@ -12,7 +12,6 @@
     "commit-commands@claude-plugins-official",
     "context7@claude-plugins-official",
     "feature-dev@claude-plugins-official",
-    "figma@claude-plugins-official",
     "frontend-design@claude-plugins-official",
     "github@claude-plugins-official",
     "huggingface-skills@claude-plugins-official",
@@ -24,7 +23,6 @@
     "ralph-loop@claude-plugins-official",
     "security-guidance@claude-plugins-official",
     "skill-creator@claude-plugins-official",
-    "typescript-lsp@claude-plugins-official",
-    "vercel@claude-plugins-official"
+    "typescript-lsp@claude-plugins-official"
   ]
 }

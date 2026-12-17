@@ -216,6 +216,12 @@ All notable changes to this repository are documented here. Versions follow
   to the link's target (`install.followed`). Agents started over SSH still
   cannot load link-mode installs; use copy mode on machines you reach that way.
 
+### Removed
+
+- `plugins.json` no longer declares the `figma` and `vercel` plugins. They went
+  unused, and their skills crowded the list Claude Code loads each session. A
+  machine that already has them keeps them.
+
 ## [11.0.0] - 2026-10-05
 
 - Diagram pages: fewer arrow crossings. Other arrows are soft obstacles to
