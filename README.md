@@ -17,6 +17,7 @@ self-contained under [`skills/`](skills/).
 | `semantic-pr-review` | Explain a pull request as a source-verified semantic hierarchy and interactive flowchart. |
 | `council` | Put one brief to Codex, Claude and Gemini at extra-high effort, read-only and in parallel, and weigh their independent advice before acting. |
 | `orient` | Answer where are we, how did we get here and where are we going in a thread, at the altitude of the goal rather than the last commands. |
+| [`repo-memory`](skills/repo-memory/SKILL.md) | Recall decisions, capture corrections and check project guidance against evidence. |
 | [`retrospective`](skills/retrospective/SKILL.md) | Capture a useful lesson, trace a repeated mistake or review a project's history. |
 | `viz-driven-dev` | Build the plot, overlay, or video that would show a feature's effect before implementing it, then regenerate it from real output. |
 | `linear-tracking` | Track work on a Linear issue: resume, claim, state and label changes, handoff, and the fallback when Linear cannot be reached. |
@@ -440,11 +441,18 @@ copy mode alone does not fix a discovery gap.
 
 ### Retrospectives in Codex and Claude Code
 
-Install the skill for both agents and enable the shared habit on a personal
+Use [repo-memory](skills/repo-memory/SKILL.md) to look up a past decision
+before work and keep useful corrections in the project's own documentation.
+It can follow Graphify links when available. Its Python helper searches
+tracked Markdown directly, including examples that only appear in table
+rows. Ask "What did we decide about retries?" or "Audit the timeout guidance
+for contradictions without editing files." No graph service is required.
+
+Install both skills and enable the shared habit on a personal
 machine. Use `./install.ps1` on Windows.
 
 ```sh
-./install.sh --agent codex --agent claude --skill retrospective --global-instructions copy --codex-guidance
+./install.sh --agent codex --agent claude --skill retrospective --skill repo-memory --global-instructions copy --codex-guidance
 ```
 
 The [continuous improvement rule](global/AGENTS.md#continuous-improvement)

@@ -1,0 +1,4 @@
+interface:
+  display_name: "Repository Memory"
+  short_description: "Recall and maintain evidence behind project decisions"
+  default_prompt: "Use $repo-memory to find prior decisions on this topic and check them against the current repository."

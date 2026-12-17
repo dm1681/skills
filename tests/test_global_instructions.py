@@ -177,6 +177,7 @@ class CodexGuidanceTests(unittest.TestCase):
         self.assertIn(b"which decision", content)
         self.assertNotIn(b"## pstack", content)
         self.assertIn(b"retrospective", content)
+        self.assertEqual(content.count(b"repo-memory"), 1)
         self.assertNotIn(b"## Model routing", content)
         self.assertNotIn(b"## Linear work tracking", content)
         run_installer(*args)
