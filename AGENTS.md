@@ -19,6 +19,9 @@ serves cloud sessions.
     (Blender with MPFB, about a quarter of an hour).
 - Versioning and releases: `RELEASING.md`. A changed skill needs its own
   `version:` bumped; then run `scripts/build_marketplace.py`.
+- After adding a skill or changing its description, install it, then run
+  `python scripts/try_skill.py <skill> "<request>"` with a request in the owner's
+  words that does not name the skill. Fix the description until it is picked.
 - For questions about the code, `graphify query "<question>"` is cheaper than a
   wide search when `graphify-out/graph.json` exists.
 
