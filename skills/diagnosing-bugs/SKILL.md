@@ -1,7 +1,7 @@
 ---
 name: diagnosing-bugs
 description: Diagnosis loop for hard bugs and performance regressions. Use when the user says "diagnose"/"debug this", or reports something broken/throwing/failing/slow.
-version: 1.0.0
+version: 1.0.1
 ---
 
 # Diagnosing Bugs
@@ -20,7 +20,7 @@ If the redacted output is insufficient, ask the user.
 
 **This is the skill.** Everything else is mechanical. If you have a **tight** pass/fail signal for the bug — one that goes red on _this_ bug — you will find the cause; bisection, hypothesis-testing, and instrumentation all just consume it. If you don't have one, no amount of staring at code will save you.
 
-Spend disproportionate effort here. **Be aggressive. Be creative. Refuse to give up.**
+Spend disproportionate effort here. Keep trying constructions until one meets the completion criterion below, or until you have tried every one that fits this bug and can list what each attempt showed.
 
 ### Ways to construct one — try them in roughly this order
 

@@ -163,7 +163,9 @@ call to match that agent's own task — never leave the tier to inherit by
 default. Cheap mechanical stages (grep, list, transform, extract) get a small
 model and `effort: 'low'`; hard reasoning stages (design judging, adversarial
 verification, synthesis, root-cause analysis) get the strong model and
-`effort: 'high'` or above. Record the pairing in `meta.phases` (add `model` to
+`effort: 'high'`. Everything between starts on the default model at
+`effort: 'medium'`. Go above `high` only where a measured gain on that kind of
+task justifies the cost. Record the pairing in `meta.phases` (add `model` to
 the phase entry) and state the tiering in the summary so it can be overridden
 before the run.
 
@@ -213,7 +215,7 @@ again when the plan changes.
 - **Subagents.** When a task splits into independent sweeps, launch them
   together in one message, each with its own `model` and `effort` as
   "Workflows" says: a small model at `low` for search and extraction, the
-  strong model at `high` or above for review and judgment. "Splitting the
+  strong model at `high` for review and judgment. "Splitting the
   work" says when a sweep earns a subagent.
 - **Stay serial** when steps share files, when a later step needs an earlier
   result, or when the resource is the limit (one GPU, a rate-limited API).
@@ -309,7 +311,7 @@ act") closes the reply.
   tool calls and its raw output is not needed afterwards: a search across
   files, a long log, a test run, a set of pages to read. Choose `model` and
   `effort` for each one, as "Workflows" says: a small model at `low` for
-  search and extraction, the strong model at `high` or above for review and
+  search and extraction, the strong model at `high` for review and
   judgment.
 - **Threads.** A thread serves one issue or task. When the owner starts a
   different one in a thread that has already compacted, record the handoff

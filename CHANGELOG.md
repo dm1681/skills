@@ -184,6 +184,12 @@ All notable changes to this repository are documented here. Versions follow
 
 ### Changed
 
+- Global instructions start in-between workflow agents at `medium` effort and
+  hard-reasoning agents at `high`, going higher only on a measured gain.
+- `code-review` asks its reviewers for every finding in one or two sentences
+  each, in place of a 400-word limit that could drop findings on a large diff.
+- `diagnosing-bugs` replaces "Refuse to give up" with a stopping point: a loop
+  that meets the completion criterion, or every fitting construction tried.
 - `ponytail` re-synced to upstream v5.1.0 (commit
   `9cc65d03aa2da1db7121b912d03596409ee340b8`). Upstream rewrote the core
   skill: a "before you write" scope pass, a six-step smallest-complete-change

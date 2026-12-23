@@ -35,7 +35,7 @@
       "skills": [
         "./"
       ],
-      "version": "1.0.0"
+      "version": "1.0.1"
     },
     {
       "name": "codebase-design",
@@ -65,7 +65,7 @@
       "skills": [
         "./"
       ],
-      "version": "1.0.0"
+      "version": "1.0.1"
     },
     {
       "name": "domain-modeling",
