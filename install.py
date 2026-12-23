@@ -4356,7 +4356,7 @@ def cloud_plugins(
     """Give a cloud session the pstack plugin, one report line per step.
 
     A cloud container gets none of the plugins the claude.ai account syncs,
-    and the global instructions route every non-trivial task through pstack.
+    so without this step poteto-mode is missing when the owner asks for it.
     The plugin comes from the same pinned, byte-verified fetch as `--pstack`,
     never from upstream's moving head.
 

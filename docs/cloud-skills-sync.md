@@ -108,10 +108,10 @@ plugin: pstack, as `pstack@pstack-pinned`. It comes from the same pinned,
 byte-verified fetch as `--pstack` (`PSTACK_REF`), never from upstream's moving
 head; the bootstrap checks pstack's Claude Code plugin tree
 (`harness/pstack/claude-code`) the same way and wraps it in a one-plugin local
-marketplace under `~/.cache/dm1681-skills/`. The global instructions
-route every non-trivial task through pstack's poteto-mode, and a cloud
+marketplace under `~/.cache/dm1681-skills/`. A cloud
 container gets none of the plugins the claude.ai account syncs to local
-machines, so without it a cloud session would skip that section. A missing
+machines, so without this step poteto-mode would be missing when you ask for
+it. A missing
 `claude` CLI or a failed install is reported and skipped, never fatal. The
 hook then asks *you*, once the session is running, which of this collection's
 skills you want; see [Choosing in the session](#choosing-in-the-session)

@@ -480,8 +480,8 @@ class PruningReachabilityTests(unittest.TestCase):
     produces. So neither `--orphans` nor `--all-skills` could clear the entry
     for a root holding nothing, and `--status --all` listed it under "indexed
     roots that no longer exist" on every run with nothing able to act on it.
-    That is the same "entry nothing can clear" loop AGENTS.md records for
-    receipts, one level up.
+    That is the same "entry nothing can clear" loop docs/maintainer-notes.md
+    records for receipts, one level up.
     """
 
     def setUp(self) -> None:

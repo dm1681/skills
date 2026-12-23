@@ -16,8 +16,7 @@ All notable changes to this repository are documented here. Versions follow
   personal skill, because it needs a local Blender.
 - `--cloud-bootstrap` installs the pstack plugin (`pstack@pstack-pinned`)
   from the pinned, byte-verified `--pstack` fetch, so cloud Claude Code
-  sessions follow the same poteto-mode rule as local ones, and the global instructions find pstack through
-  `claude plugin list --json` when the account does not sync it.
+  sessions can use poteto-mode as local ones do.
 - `repo-memory` links pre-task recall to retrospective capture in the project's own documentation. It can also consolidate entries and audit stale claims on request.
 - The `retrospective` skill supports quick, focused and deep reviews. Pass
   `--codex-guidance` with `--global-instructions` to share the continuous
@@ -26,10 +25,7 @@ All notable changes to this repository are documented here. Versions follow
   handoffs. `--codex-guidance` updates both rules in one managed block.
 - Claude Code imports guidance on Windows with forward slashes and
   home-relative paths. Backslash paths left the shared rules unloaded.
-- Global instructions go all in on pstack: in Claude Code, where the account
-  syncs the `pstack` plugin, poteto-mode is the entry point for every
-  non-trivial task and pstack wins every conflict with the global file.
-  "Ask or act" adopts pstack's never-block-on-the-human rule (proceed on
+- "Ask or act" adopts pstack's never-block-on-the-human rule (proceed on
   reversible work; ask for product direction and irreversible steps), and
   "Disagreement", "Sketch first" and "Model routing" no longer wait on
   reversible work.
@@ -184,6 +180,11 @@ All notable changes to this repository are documented here. Versions follow
 
 ### Changed
 
+- `global/AGENTS.md` drops from about 3,050 to 1,150 words: overlapping
+  delegation, reply and Linear rules are merged. poteto-mode is no longer the
+  entry point for every task and runs when asked for.
+- The repository's `AGENTS.md` keeps the rules; the reasons behind them move
+  unchanged to `docs/maintainer-notes.md`.
 - Global instructions start in-between workflow agents at `medium` effort and
   hard-reasoning agents at `high`, going higher only on a measured gain.
 - `code-review` asks its reviewers for every finding in one or two sentences
