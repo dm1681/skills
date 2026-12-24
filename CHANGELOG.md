@@ -7,6 +7,8 @@ All notable changes to this repository are documented here. Versions follow
 
 ### Added
 
+- `reddit-links` skill (personal): reads a Reddit link through Codex, because
+  Claude cannot fetch reddit.com. The rule moved out of `global/AGENTS.md`.
 - `3d-modeling` skill: a method and toolkit for building realistic 3D models
   in Blender from reference images or dimensions on licence-clean bases
   (MakeHuman/MPFB, procedural builds), with a solved reference camera,
@@ -180,6 +182,13 @@ All notable changes to this repository are documented here. Versions follow
 
 ### Changed
 
+- `global/AGENTS.md` halves again, to about 650 words. Replies are a short
+  answer plus its evidence. Agents stop only before an irreversible step,
+  spending money or a real change of direction. New rules: no visible windows
+  without asking, and links that open on a phone. The Linear and Reddit
+  procedures move to skills.
+- `linear-tracking` 1.1.0 holds the issue-naming rules that were in
+  `global/AGENTS.md`.
 - `global/AGENTS.md` drops from about 3,050 to 1,150 words: overlapping
   delegation, reply and Linear rules are merged. poteto-mode is no longer the
   entry point for every task and runs when asked for.
@@ -225,6 +234,7 @@ All notable changes to this repository are documented here. Versions follow
 
 ### Removed
 
+- The `orient` skill, which had no recorded use.
 - `plugins.json` no longer declares the `figma` and `vercel` plugins. They went
   unused, and their skills crowded the list Claude Code loads each session. A
   machine that already has them keeps them.

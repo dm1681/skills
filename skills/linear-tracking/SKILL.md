@@ -1,16 +1,14 @@
 ---
 name: linear-tracking
-description: "Procedure for tracking work on a Linear issue in a repository whose AGENTS.md names a Linear project: resume, claim, state and label changes, handoff. Use when starting or resuming work on a tracked issue, changing an issue's state or labels, recording a handoff before stopping, or when Linear cannot be reached."
-version: 1.0.0
+description: "Procedure for tracking work on a Linear issue in a repository whose AGENTS.md names a Linear project: resume, claim, state and label changes, handoff. Use when starting or resuming work on a tracked issue, changing an issue's state or labels, naming or creating an issue, recording a handoff before stopping, or when Linear cannot be reached."
+version: 1.1.0
 ---
 
 # Linear tracking
 
-The procedure for work tracked in Linear. Three sources share the subject:
+The procedure for work tracked in Linear. Two sources share the subject:
 
-- The global agent instructions hold what every reply needs: naming an issue by
-  its slug, self-contained writing, and the three status rules.
-- This skill holds the procedure those rules point at.
+- This skill holds the procedure, for every repository.
 - The repository's `AGENTS.md` holds the mapping: project, team, state names and
   exceptions. Where it differs from this skill, the repository wins. A prompt
   that replaces the claim and handoff protocol, as a dispatched agent's does,
@@ -18,6 +16,19 @@ The procedure for work tracked in Linear. Three sources share the subject:
 
 Nothing here grants authorization to execute, message or publish. Use only the
 actions authorized for the current task.
+
+## Naming issues
+
+In anything a person reads, name an issue by its slug at every mention, never a
+bare identifier: `DIE-207-anchor-candidate-vs-baseline`. The slug is the
+identifier plus 2 to 5 kebab-case words, on the first line of the description as
+``**Slug:** `<slug>` ``. Add that line to issues you create. Where it is
+missing, use the identifier and a few words of the title. Name a pull request
+with its issue's slug, or a few words of its title. Lines that link a PR to its
+issue (`Closes DIE-207`) stay bare.
+
+Say what a reference means and keep its number only as a pointer: "the owner
+decides new dependencies (criterion 2)", not "meets criterion 2".
 
 ## Status synchronization
 

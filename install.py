@@ -41,7 +41,8 @@ MANAGED_MARKER = "<!-- dm1681/skills: managed file -->"
 # the one list; the guards below and the sync script's refusal all key off it
 # or off the profile marker.
 PERSONAL_SKILLS = frozenset({"3d-modeling", "character-builder", "character-measurement", "cloudflare-artifacts",
-                             "council", "olympus-report-progress", "wow-addon-dev"})
+                             "council", "olympus-report-progress", "reddit-links",
+                             "wow-addon-dev"})
 PROFILE_FILE = ".dm1681-skills-profile"
 PROFILE_ENV = "DM1681_SKILLS_PROFILE"
 PROFILES = ("work",)

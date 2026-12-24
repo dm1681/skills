@@ -19,15 +19,14 @@ an uncommitted instruction edit is active on other devices or remote clones.
 
 ## Interactive tracking
 
-The shared workflow has two parts. [`global/AGENTS.md`](../global/AGENTS.md#linear-work-tracking-and-handoffs)
-holds what every session loads: how to name an issue, self-contained writing
-and three status rules. The [`linear-tracking` skill](../skills/linear-tracking/SKILL.md)
-holds the procedure (resume, claim, track, handoff), the state and label table
-and the fallback when Linear cannot be reached; a session loads it when it
-works a tracked issue. Deliver the first through the global-instruction
-installation and the second by installing the skill. Keep only the repository
-mapping and exceptions in each project's `AGENTS.md`. Neither part installs or
-authenticates a connector.
+The shared workflow is the [`linear-tracking` skill](../skills/linear-tracking/SKILL.md):
+how to name an issue, the procedure (resume, claim, track, handoff), the state
+and label table and the fallback when Linear cannot be reached. A session loads
+it when it works a tracked issue, so install it on every machine that tracks
+work in Linear. [`global/AGENTS.md`](../global/AGENTS.md) keeps one line, on
+naming an issue in a reply. Keep only the repository mapping and exceptions in
+each project's `AGENTS.md`, and have it name the skill. Neither part installs
+or authenticates a connector.
 
 ## Onboard a repository
 

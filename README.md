@@ -16,11 +16,11 @@ self-contained under [`skills/`](skills/).
 | `flow-diagrams` | Draw flowcharts and block diagrams as interactive Catppuccin pages whose shapes, colours and arrows carry defined meanings. |
 | `semantic-pr-review` | Explain a pull request as a source-verified semantic hierarchy and interactive flowchart. |
 | `council` | Put one brief to Codex, Claude and Gemini at extra-high effort, read-only and in parallel, and weigh their independent advice before acting. |
-| `orient` | Answer where are we, how did we get here and where are we going in a thread, at the altitude of the goal rather than the last commands. |
 | [`repo-memory`](skills/repo-memory/SKILL.md) | Recall decisions, capture corrections and check project guidance against evidence. |
 | [`retrospective`](skills/retrospective/SKILL.md) | Capture a useful lesson, trace a repeated mistake or review a project's history. |
 | `viz-driven-dev` | Build the plot, overlay, or video that would show a feature's effect before implementing it, then regenerate it from real output. |
 | `linear-tracking` | Track work on a Linear issue: resume, claim, state and label changes, handoff, and the fallback when Linear cannot be reached. |
+| `reddit-links` | Read a Reddit link by handing it to Codex, because Claude cannot fetch reddit.com (personal). |
 | `wow-addon-dev` | Build, debug, package, and publish retail World of Warcraft addons under the taint and secret-value fences. |
 | `3d-modeling` | Build realistic 3D models in Blender, from a reference image or dimensions, on licence-clean bases, and prove them with measured checks. |
 | `character-measurement` | Gate each stage of a 3D character against its reference art with calibrated silhouette, proportion, face and regression scores, and dispatch specialist agents at what fails. |
@@ -452,8 +452,8 @@ checkout stays the single source of truth:
 Whatever is already at those paths is moved into `~/.skills-backups/` first,
 and reruns that would not change anything report `unchanged`.
 
-The shared instructions include [Linear work tracking and handoffs](docs/linear-workflow.md);
-their procedure is the `linear-tracking` skill, installed like any other skill.
+[Linear work tracking and handoffs](docs/linear-workflow.md) are the
+`linear-tracking` skill, installed like any other skill.
 Add a verified project mapping to each target repo's `AGENTS.md`; connector
 access is configured separately per device. Check the
 [instruction-loading matrix](docs/agent-support.md#global-instruction-loading):
@@ -692,7 +692,7 @@ machine work-safe, with no flag to remember:
 
 - personal skills (`install.PERSONAL_SKILLS`: `3d-modeling`, `character-builder`,
   `character-measurement`, `cloudflare-artifacts`, `council`,
-  `olympus-report-progress`,
+  `olympus-report-progress`, `reddit-links`,
   `wow-addon-dev`) are
   skipped by a default install
   and refused when named, from the installer, the dashboard and `skills`;
