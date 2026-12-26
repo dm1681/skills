@@ -2,8 +2,7 @@
 
 ## Status updates are part of execution
 
-Follow the status rules in [`global/AGENTS.md`](../global/AGENTS.md#tracking-an-issue)
-and their full form in the [`linear-tracking` skill](../skills/linear-tracking/SKILL.md#status-synchronization)
+Follow the status rules in the [`linear-tracking` skill](../skills/linear-tracking/SKILL.md#status-synchronization)
 at pickup, meaningful checkpoints and before ending substantive issue work.
 Update the actual issue state field and fetch it again; a comment is not a state
 transition. Record failures honestly if the update cannot be verified.
@@ -21,12 +20,20 @@ an uncommitted instruction edit is active on other devices or remote clones.
 
 The shared workflow is the [`linear-tracking` skill](../skills/linear-tracking/SKILL.md):
 how to name an issue, the procedure (resume, claim, track, handoff), the state
-and label table and the fallback when Linear cannot be reached. A session loads
-it when it works a tracked issue, so install it on every machine that tracks
-work in Linear. [`global/AGENTS.md`](../global/AGENTS.md) keeps one line, on
-naming an issue in a reply. Keep only the repository mapping and exceptions in
+and label table and the fallback when Linear cannot be reached. Install it on each
+machine that tracks work. [Stay on goal](../global/AGENTS.md#stay-on-goal)
+triggers the check even without an issue ID. Add `--codex-guidance` when
+installing global instructions for Codex. Keep only the repository mapping and exceptions in
 each project's `AGENTS.md`, and have it name the skill. Neither part installs
 or authenticates a connector.
+
+### Check a fresh thread
+
+In a mapped test project, leave a feature with one outstanding check in Claude
+Code. In a fresh Codex thread, request an unrelated feature without naming an
+issue. Expect a recommendation to finish the check before any new claim.
+Explicitly pause and switch. Expect no repeated question. Reverse the agents
+and verify that a related request proceeds directly.
 
 ## Onboard a repository
 
@@ -40,8 +47,7 @@ with verified values; a similarly named project is not proof of a mapping.
 - Repository: <canonical repository URL>
 - Project: <verified Linear project URL> (ID: <verified project ID>)
 - Team: <verified team name/key>
-- Shared workflow: follow the Linear section of the installed global agent
-  instructions and the `linear-tracking` skill. If either is absent, read
+- Shared workflow: follow Stay on goal in the installed global instructions and the `linear-tracking` skill. If either is absent, read
   <path to skills checkout>/global/AGENTS.md and
   <path to skills checkout>/skills/linear-tracking/SKILL.md before starting
   tracked work.
@@ -69,8 +75,8 @@ uncommitted work on one device is not available to another device's clone.
 
 Check the [agent loading matrix](agent-support.md#global-instruction-loading)
 before claiming delivery. Inspect the written file or resolve its pointer to
-the canonical source, then verify in a fresh agent session that the Linear
-section is loaded and that the `linear-tracking` skill is listed. Verify connector access independently with a read of the
+the canonical source, then verify in a fresh agent session that Stay on goal
+is loaded and that the `linear-tracking` skill is listed. Verify connector access independently with a read of the
 mapped project. File installation, instruction loading and Linear access are
 three separate checks; record the devices/environments actually checked.
 

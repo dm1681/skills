@@ -1,7 +1,7 @@
 ---
 name: linear-tracking
 description: "Procedure for tracking work on a Linear issue in a repository whose AGENTS.md names a Linear project: resume, claim, state and label changes, handoff. Use when starting or resuming work on a tracked issue, changing an issue's state or labels, naming or creating an issue, recording a handoff before stopping, or when Linear cannot be reached."
-version: 1.1.0
+version: 1.2.0
 ---
 
 # Linear tracking
@@ -16,6 +16,19 @@ The procedure for work tracked in Linear. Two sources share the subject:
 
 Nothing here grants authorization to execute, message or publish. Use only the
 actions authorized for the current task.
+
+## Check priority before claiming work
+
+In interactive sessions, compare the request with the owner's active work in
+the mapped project. Check the latest handoff and checkout before treating an
+issue as unfinished. Continue related work and urgent fixes without a detour.
+
+If a new feature would displace an active one, name what remains and recommend
+the smallest verifiable next step. For technical uncertainty, propose a
+time-boxed test with a clear stopping condition. Offer to park the idea in
+Backlog. Before switching, ask once whether to finish, pause or drop the
+current work. Honor an explicit switch immediately. Preserve the next step
+when pausing. Only write to Linear within the authorized scope.
 
 ## Naming issues
 

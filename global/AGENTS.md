@@ -53,6 +53,9 @@ carry these through summaries and handoffs. Answer side questions, then return
 to the goal. Before optional work, ask which decision its result would change,
 and skip it if none would.
 
+Before starting or switching implementation in a repository mapped to Linear,
+use `linear-tracking` to check the current priority, even without an issue ID.
+
 ## Continuous improvement
 
 Before substantial repository work, use `repo-memory` to look for evidence that
